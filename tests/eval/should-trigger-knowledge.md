@@ -1,6 +1,6 @@
 # Eval: Should Trigger — Knowledge Query (Scenario C)
 
-These prompts SHOULD trigger direct knowledge card loading without full design pipeline.
+Answer the mathematical question directly, using the user's requested level of detail.
 
 ## Test Cases
 
@@ -11,10 +11,8 @@ These prompts SHOULD trigger direct knowledge card loading without full design p
 5. 黎曼优化和普通的梯度下降有什么本质区别？
 6. Explain persistent homology and how it could be used as a regularizer
 
-## Expected Behavior
+## Review notes
 
-- Activator diagnoses Scenario C (knowledge query)
-- Loads relevant knowledge card(s) directly
-- Outputs a minimal definition, one core formula/intuition, and the key applicability boundary
-- Adds AI translation, engineering feasibility, risks, or references only when the prompt asks for them or they change the answer
-- Does NOT load design patterns unless user asks for implementation
+- Give the definition, intuition or formula needed to resolve the question, including any decisive conditions.
+- Connect the idea to AI when requested. For example, a projection layer can illustrate the objective and constraint behind the projection.
+- A concept question can stand on its own. Architecture design and a formal proof are optional unless requested.

@@ -26,7 +26,7 @@ try {
   if (pack.error || pack.signal || pack.status !== 0) {
     errors.push(`npm pack failed: ${pack.error?.message || pack.signal || `exit ${pack.status}`} ${(pack.stderr || '').trim()}`);
   } else {
-    const expected = content.files.filter((file) => !file.startsWith('skills/') && !file.startsWith('tests/'));
+    const expected = [...content.files];
     expected.push('package.json', 'LICENSE', 'bin/math-skill.cjs');
     try { errors.push(...checkPack(JSON.parse(pack.stdout), expected)); }
     catch (err) { errors.push(`cannot parse npm pack JSON: ${err.message}`); }

@@ -1,50 +1,46 @@
-# Eval Suite — 三层评测体系
+# 数学研究技能评测
 
-三层共用 70 个 prompt。静态检查能验证期望与资源一致；真实加载需要运行时事件；数学结论仍需要人工审查。`may_load` 是可能有用的材料示例，并非必读清单，也不应作为模型必须照抄的路由答案。
+76 道公开题保留原有 70 题，新增 6 道[架构构思与数学检验题](idea-to-architecture.md)。它们覆盖从原理借用设计思路、比较不同机制、手算小例与根据反例修订。构思题允许探索性的答案。只在声称具有某种保证时，才需说明依据与适用条件。这里的题目无需修改项目或训练模型。
 
-| 层 | 入口 | 能验证什么 |
+| 检查 | 入口 | 可得结论 |
 |---|---|---|
-| Tier 1 静态 | `npm run eval`；`npm run validate` 也调用 | manifest schema、纸面与 manifest 双向多重集一致、路径存在与仓库包含关系、域隔离、场景/语言覆盖 |
-| Tier 2 运行时 | `npm run eval:behavioral`，需可信适配器 | 观察到的读取路径是否满足隔离和触发要求；子进程是否成功；是否重复加载双语入口 |
-| Tier 3 人工 | 下表中的纸面断言 | 数学条件、推导、反例、跨域保证与临时知识卡来源是否成立 |
+| 静态 | `npm run eval`，也由 `npm run validate` 调用 | 清单、题面、文件路径和隔离规则是否一致 |
+| 运行时 | `npm run eval:behavioral`，需要外部适配器 | 是否观察到技能加载、跨域误读或重复加载双语入口 |
+| 人工 | 按下表题面检查回答 | 数学想法是否改变了架构选择，结论是否成立，回答是否符合用户要求 |
 
-## 纸面文件索引
+## 题目分组
 
-| 文件 | 范围 |
+| 文件 | 检查重点 |
 |---|---|
-| [should-trigger-design.md](should-trigger-design.md) | B：透镜、锚点、设计原型与实现边界 |
-| [should-trigger-knowledge.md](should-trigger-knowledge.md) | C：定义、公式、条件及适用边界 |
-| [should-trigger-analysis.md](should-trigger-analysis.md) | A：假设、逻辑与边界；不默认加载完整 critic |
-| [should-trigger-verification.md](should-trigger-verification.md) | D：反模式、保证范围及反例 |
-| [should-not-trigger.md](should-not-trigger.md) | E：纯工程工作不加载数学内容 |
-| [cross-domain-routing.md](cross-domain-routing.md) | AI×密码：四元组、迁移方向和假设 |
-| [domain-router-isolation.md](domain-router-isolation.md) | 分域隔离；hashing 与鲁棒性证书不靠关键词误判 |
-| [knowledge-gap-protocol.md](knowledge-gap-protocol.md) | 缺口类型、来源、置信度与未核验结论 |
-| [mixed-language-routing.md](mixed-language-routing.md) | 句框与显式语言指令 |
+| [设计](should-trigger-design.md) | 从期望行为出发设计表示或操作 |
+| [数学启发](idea-to-architecture.md) | 机制差异、直觉、采样、手算、修订与只讨论想法 |
+| [查询](should-trigger-knowledge.md) | 定义、直觉与适用范围 |
+| [分析](should-trigger-analysis.md) | 找出影响结论的条件 |
+| [验证](should-trigger-verification.md) | 反例、保证范围及存储量比较 |
+| [工程与写作](should-not-trigger.md) | 不加载技能正文 |
+| [交叉问题](cross-domain-routing.md) | 分清密码学保证和 AI 模型行为 |
+| [领域隔离](domain-router-isolation.md) | 按问题对象判定领域 |
+| [案例之外的数学](knowledge-gap-protocol.md) | 未核验的猜想与可证明的结论 |
+| [中英混合](mixed-language-routing.md) | 依据用户的表达选择回答语言 |
 
-## Tier 1：可重复的静态检查
+## 静态检查
 
-`cases.jsonl` 每行一个对象：
+`tests/eval/cases.jsonl` 每行记录一道题。`source` 相对 [tests/eval](./)，`may_load` 与运行时的 `loaded_files` 均相对 [skills/math-research-activator](../../skills/math-research-activator/)。示例文件可选，正向题的 `may_load` 也可以为空。
 
 ```json
-{"id":"A1","source":"should-trigger-analysis.md","prompt":"…","lang":"zh","scenario":"A","domain":"ai","trigger":true,"may_load":["lenses/perturbation.md"],"notes":"…"}
+{"id":"M1","source":"idea-to-architecture.md","prompt":"示例问题","lang":"zh","scenario":"B","domain":"ai","trigger":true,"may_load":["references/principles.md"]}
 ```
 
-- `id/source/prompt/lang/scenario/domain` 必须是非空字符串；`lang` 只允许 `zh/en`，`trigger` 必须是布尔值，`may_load` 必须是字符串数组。无效输入报错，不静默修复。
-- `trigger=false`、`scenario=E` 与 `domain=none` 必须同时成立；E 不声明可加载材料。`lang=zh` 的 prompt 必含汉字。
-- 从 9 份纸面文件的 Test Cases / Should … / Edge case 段提取编号项或引号列表项，进行双向多重集比较。重复项数量也必须一致；保留至少 70 例并覆盖所有场景、域和两种语言。
-- 路径采用相对 skill 根目录的规范 POSIX 写法；拒绝绝对路径、反斜杠、`.`/`..`、空路径分段和越界符号链接。检查真实路径，并对声明的目录递归检查隔离，防止用父目录或别名绕过限制。
-- 纯 AI 排除密码锚点、三本密码书稿及密码归约案例；纯密码排除 AI 设计模式、AI 专属案例及 GPU 检查文档。
+- ID 唯一。场景 A 至 E 分别代表分析、设计、查询、验证、无需激活。只有 E 对应 `trigger=false`、`domain=none` 和空材料列表同时成立。
+- 逐份核对 10 份题面文件的 Test Cases、Should 或 Edge case 小节与清单的题干和出现次数。至少 76 题，覆盖全部场景、领域和中英文。
+- 文件使用规范的 POSIX 相对路径。检查实际路径是否仍在技能目录中，声明目录时递归检查每个文件。
+- 纯 AI 排除密码卡片、书稿及归约案例。纯密码排除 AI 构思原则与压缩、等变性、采样三个案例。交叉问题可以按需读取两个领域。
 
-`npm run validate` 还检查双向双语配对、知识卡章节、资源计数、具体相对路径和 Markdown 链接，以及 `npm pack --dry-run --json` 的准确文件清单。代码围栏、安装目录示例、通配符和 README 历史记录中的代码路径不是当前资源链接；真正的 Markdown 链接仍检查。远程 URL 和页内锚点不在离线检查范围内。
-
-`npm test` 包含损坏输入、路径越界、别名隔离、命令参数、退出码和 trace 的工具回归。这些测试不证明数学文本正确。
-
-## Tier 2：可信适配器契约
+## 运行时适配器
 
 普通 CLI 的最终文本不能证明它读取了哪些文件。必须配置一个**由维护者控制、观察运行时工具或文件访问事件**的适配器。不要让模型生成或自报 trace，也不要从回答中的路径引用倒推读取记录。
 
-每个用例启动一个独立适配器进程。prompt 在 argv 层替换，不经过 shell；`MATH_SKILL_EVAL_CASE_ID` 给出当前用例 ID，`MATH_SKILL_EVAL_ROOT` 给出仓库根目录。适配器必须向 stdout 只输出一个 JSON 对象，诊断输出到 stderr：
+每个用例启动一个独立适配器进程。prompt 在 argv 层替换，不经过 shell；`MATH_SKILL_EVAL_CASE_ID` 给出当前用例 ID，`MATH_SKILL_EVAL_ROOT` 给出仓库根目录，`MATH_SKILL_EVAL_SKILL_ROOT` 给出唯一技能目录。适配器必须向 stdout 只输出一个 JSON 对象，诊断输出到 stderr：
 
 ```json
 {
@@ -53,7 +49,7 @@
   "trace": {
     "source": "tool-events",
     "complete": true,
-    "loaded_files": ["SKILL.md", "lenses/perturbation.md"]
+    "loaded_files": ["SKILL.md", "references/principles.md"]
   }
 }
 ```
@@ -63,7 +59,7 @@
 - 路径映射到 skill 根下的规范 POSIX 相对路径，只接受真实文件。若在另一个安装位置运行，适配器负责核对与当前仓库内容一致后映射，不能仅按文件名猜测。
 - 每个用例使用独立上下文，避免复用上个用例的缓存内容。适配器负责监督它启动的 agent 及子进程，利用 `MATH_SKILL_EVAL_TIMEOUT_MS` 在 harness 截止前自行超时并清理进程树；harness 到期使用 SIGKILL 直接终止适配器进程，不保证清理其后代。
 - 非零退出、启动错误、超时、错误/缺失 JSON、未完成 trace、空选择、缺失激活证据或域污染均失败。stderr 不能充当答案。输出超过 16 MiB 在进程结束后拒收；适配器应自行限制日志量。
-- 正向用例至少观察到一个 skill 内容文件。它不强制 `may_load` 路由，也不能仅凭一次读取证明回答使用了材料。
+- 回答需非空，正向用例至少观察到一个 skill 内容文件。它不强制 `may_load` 路由，也不能仅凭一次读取证明回答使用了材料。
 - 语言启发式只打印 REVIEW 提示，不把汉字占比当成可靠的中英文分类器。结论质量和主语言仍由人工检查。
 
 下面的 `runtime-adapter` 是需要自行接入的适配器命令，并非本包提供的程序：

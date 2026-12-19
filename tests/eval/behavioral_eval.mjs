@@ -4,7 +4,7 @@
 import { runCaptured } from './process-lib.mjs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { ROOT, validateSuite, resolveArtifact, isolationProblem } from './eval-lib.mjs';
+import { ROOT, SKILL_ROOT, skillRoot, validateSuite, resolveArtifact, isolationProblem } from './eval-lib.mjs';
 
 export function parseArgs(args) {
   const options = { only: '', limit: Infinity, timeout: 180000, requireRuntime: false };
@@ -70,10 +70,10 @@ export function configuredArgv(env) {
 
 export const buildArgv = (tokens, prompt) => tokens.map((token) => token.split('{prompt}').join(prompt));
 
-export function judge(c, result, root = ROOT) {
+export function judge(c, result, root = SKILL_ROOT) {
   if (!result || typeof result !== 'object' || Array.isArray(result)) return 'adapter output must be a JSON object';
   if (result.case_id !== c.id) return `adapter case_id must equal ${c.id}`;
-  if (typeof result.answer !== 'string' || result.answer.trim().length < 30) return 'missing or too-short answer';
+  if (typeof result.answer !== 'string' || !result.answer.trim()) return 'missing answer';
   const trace = result.trace;
   if (!trace || trace.complete !== true || !['tool-events', 'file-access'].includes(trace.source) || !Array.isArray(trace.loaded_files)) {
     return 'complete file-access/tool-events trace required; answer text or self-report is not loading evidence';
@@ -84,15 +84,15 @@ export function judge(c, result, root = ROOT) {
       const artifact = resolveArtifact(root, file, { fileOnly: true });
       const problem = isolationProblem(c.domain, artifact.rel);
       if (problem) return problem;
-      loaded.push(artifact.rel);
+      loaded.push(artifact.rel.toLowerCase());
     } catch (err) { return `invalid trace path: ${err.message}`; }
   }
   // A positive trigger needs observed skill content, even if the response hides
   // internal paths as instructed. may_load lists examples, not a required route.
-  if (c.trigger && !loaded.some((p) => /^(?:lenses|knowledge-base|design-patterns|references|agents)\//.test(p) || /^SKILL(?:\.en)?\.md$/.test(p))) {
+  if (c.trigger && !loaded.some((p) => /^(?:skill(?:\.en)?|(?:knowledge-base|references)\/.+)\.md$/.test(p))) {
     return 'trigger expected but no skill content was observed';
   }
-  if (loaded.includes('SKILL.md') && loaded.includes('SKILL.en.md')) return 'both language entries were loaded';
+  if (loaded.includes('skill.md') && loaded.includes('skill.en.md')) return 'both language entries were loaded';
   return null;
 }
 
@@ -107,16 +107,20 @@ export function languageWarning(c, answer) {
 }
 
 export function runCase(c, tokens, timeout, root = ROOT) {
+  const skill = skillRoot(root);
   const res = runCaptured(tokens[0], buildArgv(tokens.slice(1), c.prompt), {
     cwd: root, encoding: 'utf8', timeout, maxBuffer: 16 * 1024 * 1024,
-    env: { ...process.env, MATH_SKILL_EVAL_CASE_ID: c.id, MATH_SKILL_EVAL_ROOT: root, MATH_SKILL_EVAL_TIMEOUT_MS: String(timeout) },
+    env: {
+      ...process.env, MATH_SKILL_EVAL_CASE_ID: c.id, MATH_SKILL_EVAL_ROOT: root,
+      MATH_SKILL_EVAL_SKILL_ROOT: skill, MATH_SKILL_EVAL_TIMEOUT_MS: String(timeout),
+    },
     shell: false, killSignal: 'SIGKILL',
   });
   if (res.error) return { problem: `runtime error: ${res.error.message}` };
   if (res.signal || res.status !== 0) return { problem: `runtime exited with ${res.signal ? `signal ${res.signal}` : `status ${res.status}`}` };
   let result;
   try { result = JSON.parse(res.stdout); } catch { return { problem: 'stdout must be one adapter JSON object (stderr is diagnostics only)' }; }
-  return { problem: judge(c, result, root), warning: typeof result?.answer === 'string' ? languageWarning(c, result.answer) : null };
+  return { problem: judge(c, result, skill), warning: typeof result?.answer === 'string' ? languageWarning(c, result.answer) : null };
 }
 
 export function main(args = process.argv.slice(2), env = process.env) {

@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { mkdtempSync, writeFileSync, rmSync, mkdirSync } from 'node:fs';
 import path from 'node:path';
 import { ROOT } from './eval/eval-lib.mjs';
-import { checkPairs, checkReferences, extractLocalReferences, checkFrontmatter, checkPack, checkAnchorIndex } from './content-lib.mjs';
+import { checkPairs, checkReferences, extractLocalReferences, checkRuntimeNavigation, checkFrontmatter, checkPack } from './content-lib.mjs';
 
 function fixture(t) {
   const dir = mkdtempSync(path.join(ROOT, '.content-test-'));
@@ -15,6 +15,37 @@ test('pairing checks identities in both directions, not just equal totals', () =
   assert.deepEqual(checkPairs(['a.md', 'a.en.md']), []);
   assert.equal(checkPairs(['a.md', 'b.en.md']).length, 2);
   assert.equal(checkPairs(['orphan.en.md']).length, 1);
+});
+
+function pairedGuides() {
+  return new Map([
+    ['SKILL.md', '[中文](references/principles.md) [English](references/principles.en.md)'],
+    ['SKILL.en.md', '[Guide](references/principles.en.md#start)'],
+    ['references/principles.md', '博弈论、GPU 吞吐量与 `detail.md`'],
+    ['references/principles.en.md', 'A probabilistic model and GPU performance. See `detail.en.md`.'],
+    ['references/detail.md', '正文'], ['references/detail.en.md', 'Text'],
+  ]);
+}
+
+test('runtime flags retired module names in prose without banning technical subjects', () => {
+  const docs = pairedGuides();
+  assert.deepEqual(checkRuntimeNavigation(docs), []);
+  for (const phrase of ['博弈透镜', '`algorithmic` 透镜', 'GPU 门槛', 'GPU 清单', 'game lens',
+    'Use `probabilistic` lenses', 'GPU gate', 'GPU checklist']) {
+    docs.set('references/detail.md', phrase);
+    assert.ok(checkRuntimeNavigation(docs).some(e => e.includes('retired resource')), phrase);
+  }
+});
+
+test('English guides need a direct route from the discovered skill and independent language paths', () => {
+  const docs = pairedGuides();
+  docs.set('SKILL.md', '[中文](references/principles.md) [Other entry](SKILL.en.md)\n```md\n[Example](references/principles.en.md)\n```');
+  assert.ok(checkRuntimeNavigation(docs).some(e => e.includes('missing direct route')));
+  const wrongLanguage = pairedGuides();
+  wrongLanguage.set('references/principles.en.md', '[Detail](detail.md)');
+  wrongLanguage.set('references/detail.en.md', '[Self](detail.en.md)');
+  assert.deepEqual(checkPairs([...wrongLanguage.keys()]), []);
+  assert.ok(checkRuntimeNavigation(wrongLanguage).some(e => e.includes('detail.en.md: unreachable')));
 });
 
 test('local Markdown, reference-style and code paths are checked relative to each document', (t) => {
@@ -71,13 +102,22 @@ test('package checks use exact JSON paths, reject missing resources and PDFs', (
   const result = (paths) => [{ files: paths.map((p) => ({ path: p })) }];
   assert.deepEqual(checkPack(result(['SKILL.md']), ['SKILL.md']), []);
   assert.ok(checkPack(result(['renamed-SKILL.md']), ['SKILL.md']).length);
-  for (const forbidden of ['references/book.PDF', 'math_book/input.md', 'skills/math-research-activator/SKILL.md', 'tests/eval/cases.jsonl']) {
+  for (const forbidden of ['references/book.PDF', 'math_book/input.md', 'extra/entry.md', 'skills/math-research-activator/stray.md', 'tests/eval/cases.jsonl']) {
     assert.ok(checkPack(result(['SKILL.md', forbidden]), ['SKILL.md']).length, forbidden);
   }
   assert.ok(checkPack('total files: success', []).length);
 });
 
-test('anchor index detects a missing entry even when domain counts still match', () => {
-  const errors = checkAnchorIndex('overview.md', '| matrix | `matrix-analysis/` | old-card |', ['knowledge-base/matrix-analysis/new-card.md']);
-  assert.ok(errors.some((e) => e.includes('matrix-analysis anchor list differs')));
+test('each specialist index must list its own notes and book digests even if linked elsewhere', () => {
+  const docs = pairedGuides();
+  const index = 'knowledge-base/cryptography/index.md';
+  const note = 'knowledge-base/cryptography/note.md';
+  const book = 'references/books/digest.md';
+  docs.set('SKILL.md', docs.get('SKILL.md') + ' [index](' + index + ') [note](' + note + ') [book](' + book + ')');
+  docs.set(note, 'note');
+  docs.set(book, 'book');
+  docs.set(index, 'Nothing linked.');
+  assert.deepEqual(checkRuntimeNavigation(docs), [note, book].map(file => `${index}: missing link to ${file}`));
+  docs.set(index, '`note.md` [book](../../references/books/digest.md)');
+  assert.deepEqual(checkRuntimeNavigation(docs), []);
 });

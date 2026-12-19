@@ -1,8 +1,8 @@
 #!/usr/bin/env node
 'use strict';
 
-const fs = require('node:fs');
-const fsp = fs.promises;
+const fsp = require('node:fs/promises');
+const { createHash } = require('node:crypto');
 const os = require('node:os');
 const path = require('node:path');
 
@@ -12,40 +12,16 @@ const PACKAGE_JSON = require(path.join(PACKAGE_ROOT, 'package.json'));
 const SKILL_NAME = 'math-research-activator';
 const INSTALL_MARKER = '.math-skill-install.json';
 
-const INSTALL_ENTRIES = [
-  'SKILL.md',
-  'SKILL.en.md',
-  'LICENSE',
-  'commands',
-  'lenses',
-  'design-patterns',
-  'agents',
-  'knowledge-base',
-  'references',
-];
-
+const RUNTIME = path.join(PACKAGE_ROOT, 'skills', SKILL_NAME);
 const HOME = os.homedir();
+const STATE = path.join(HOME, '.math-skill');
+const BACKUPS = path.join(STATE, 'backups');
 
+// Use the first root for a new install. An existing managed install stays put.
 const PLATFORMS = {
-  codex: {
-    baseDir: path.join(HOME, '.codex'),
-    skillsDir: path.join(HOME, '.codex', 'skills'),
-  },
-  claude: {
-    baseDir: path.join(HOME, '.claude'),
-    skillsDir: path.join(HOME, '.claude', 'skills'),
-  },
-  // DeepSeek Harness filesystem provider (rank 400 user-dsh).
-  // $DSH_HOME overrides the default ~/.dsh. Do not also write ~/.agents/skills
-  // here: Codex may scan that shared root and would then see a duplicate.
-  dsh: {
-    get baseDir() {
-      return process.env.DSH_HOME || path.join(HOME, '.dsh');
-    },
-    get skillsDir() {
-      return path.join(this.baseDir, 'skills');
-    },
-  },
+  codex: [path.join(HOME, '.agents'), path.join(HOME, '.codex')],
+  claude: [path.join(HOME, '.claude')],
+  dsh: [path.resolve(process.env.DSH_HOME || path.join(HOME, '.dsh'))],
 };
 
 function printUsage() {
@@ -53,16 +29,19 @@ function printUsage() {
 Math Skill ${PACKAGE_JSON.version}
 
 Usage:
-  math-skill install [--codex|--claude|--dsh|--all]
-  math-skill update [--codex|--claude|--dsh|--all]
-  math-skill doctor [--codex|--claude|--dsh|--all]
-  math-skill uninstall [--codex|--claude|--dsh|--all]
+  math-skill <install|update|doctor|uninstall> [--codex|--claude|--dsh|--all] [--dry-run]
 
-Recommended install:
+  install    Install or refresh a managed copy
+  update     Refresh existing managed copies only
+  doctor     Check ownership, duplicate entries and file integrity
+  uninstall  Remove an unchanged managed copy
+  --dry-run  Preview actions without writing files
+
+Manual, modified, linked and duplicate copies are left in place.
+Legacy v3 copies are backed up under ~/.math-skill/backups before changes.
+
   npx -y math-skill@latest install --all
-
-Recommended update:
-  npx -y math-skill@latest update --all
+  npx -y math-skill@latest update --all --dry-run
 `);
 }
 
@@ -103,8 +82,13 @@ async function selectPlatforms(args) {
   const selected = names.filter((name) => args.includes(`--${name}`));
   if (selected.length > 0) return selected;
   const detected = [];
-  for (const [name, config] of Object.entries(PLATFORMS)) {
-    if (await isDir(config.baseDir)) detected.push(name);
+  for (const [name, roots] of Object.entries(PLATFORMS)) {
+    for (const root of roots) {
+      if (await isDir(root)) {
+        detected.push(name);
+        break;
+      }
+    }
   }
   if (detected.length > 0) return detected;
   throw new Error(
@@ -112,42 +96,7 @@ async function selectPlatforms(args) {
   );
 }
 
-async function copyRuntime(tempDir) {
-  await fsp.mkdir(tempDir, { recursive: true });
-  const missing = [];
-  for (const entry of INSTALL_ENTRIES) {
-    const source = path.join(PACKAGE_ROOT, entry);
-    if (!(await exists(source))) {
-      missing.push(entry);
-      continue;
-    }
-    await fsp.cp(source, path.join(tempDir, entry), {
-      recursive: true, force: true, errorOnExist: false,
-      filter: async (sourcePath) => {
-        const stat = await fsp.lstat(sourcePath);
-        if (!stat.isFile() && !stat.isDirectory()) {
-          throw new Error(`Package runtime must contain regular files and directories only: ${sourcePath}`);
-        }
-        return true;
-      },
-    });
-  }
-  if (missing.length > 0) {
-    throw new Error(
-      `Package incomplete: missing required install entries (${missing.join(', ')}). ` +
-      'Refusing to install a partial Math Skill.'
-    );
-  }
-  const marker = {
-    package: PACKAGE_JSON.name,
-    version: PACKAGE_JSON.version,
-    skillName: SKILL_NAME,
-    installedAt: new Date().toISOString(),
-  };
-  await fsp.writeFile(path.join(tempDir, INSTALL_MARKER), JSON.stringify(marker, null, 2) + '\n', 'utf8');
-}
-
-async function findSkillFiles(rootDir, maxDepth = Infinity) {
+async function findSkillFiles(rootDir, maxDepth = 5) {
   const results = [];
   async function walk(currentDir, depth) {
     if (depth > maxDepth || !(await exists(currentDir))) return;
@@ -155,6 +104,7 @@ async function findSkillFiles(rootDir, maxDepth = Infinity) {
     for (const entry of entries) {
       const fullPath = path.join(currentDir, entry.name);
       if (entry.isDirectory()) {
+        if (entry.name === '.git' || entry.name === 'node_modules') continue;
         await walk(fullPath, depth + 1);
       } else if (entry.isFile() && entry.name === 'SKILL.md') {
         results.push(fullPath);
@@ -170,62 +120,104 @@ async function findSkillFiles(rootDir, maxDepth = Infinity) {
   return results;
 }
 
-async function validateInstall(installDir) {
-  for (const entry of ['SKILL.md', 'SKILL.en.md', 'LICENSE']) {
-    const file = path.join(installDir, entry);
-    if (!(await exists(file)) || !(await fsp.lstat(file)).isFile()) {
-      throw new Error(`Missing required file in install content: ${entry}.`);
-    }
-    if (entry.startsWith('SKILL.')) {
-      const skillName = await readSkillName(file);
-      if (skillName !== SKILL_NAME) throw new Error(`${entry} name should be ${SKILL_NAME}, got ${skillName || 'unreadable'}.`);
+// Also consider the reserved location when its SKILL.md is missing or corrupt.
+async function locate(platform) {
+  const roots = PLATFORMS[platform].map((root) => path.join(root, 'skills'));
+  const matches = new Set();
+  for (const root of roots) {
+    const target = path.join(root, SKILL_NAME);
+    if (await exists(target)) matches.add(target);
+    for (const file of await findSkillFiles(root)) {
+      if (await readSkillName(file) === SKILL_NAME) matches.add(path.dirname(file));
     }
   }
-  const skillFiles = await findSkillFiles(installDir);
-  if (skillFiles.length !== 1) throw new Error(`Found ${skillFiles.length} SKILL.md files; must have exactly one entry.`);
-  // Verify the runtime content is complete, so a partial/trimmed package cannot
-  // silently install. These mirror copyRuntime's expected directory layout.
-  for (const entry of REQUIRED_DIRS) {
-    const directory = path.join(installDir, entry);
-    if (!(await isDir(directory))) {
-      throw new Error(`Install content missing required directory: ${entry}/`);
+  return { matches: [...matches], preferred: path.join(roots[0], SKILL_NAME) };
+}
+
+const digest = (data) => createHash('sha256').update(data).digest('hex');
+
+// Include paths and empty directories so a user addition is protected too.
+// Normalize separators and sort by relative path for cross-platform stability.
+async function snapshot(dir, { source = false, legacy = false } = {}) {
+  const entries = new Map();
+  async function scan(filename, relative) {
+    const stat = await fsp.lstat(filename);
+    if (stat.isDirectory()) {
+      entries.set(relative, null);
+      for (const name of await fsp.readdir(filename)) {
+        if (!relative && name === INSTALL_MARKER && !source) continue;
+        await scan(path.join(filename, name), relative ? `${relative}/${name}` : name);
+      }
+    } else if (stat.isFile()) {
+      entries.set(relative, digest(await fsp.readFile(filename)));
+    } else {
+      throw new Error(`Expected regular files and directories only: ${filename}`);
     }
-    if ((await fsp.readdir(directory)).length === 0) throw new Error(`Install content has empty required directory: ${entry}/`);
   }
+  await scan(dir, '');
+  if (source) {
+    if (entries.has(INSTALL_MARKER) || entries.has('LICENSE')) throw new Error('Runtime contains a reserved file');
+    await scan(path.join(PACKAGE_ROOT, 'LICENSE'), 'LICENSE');
+  }
+  const files = [...entries.keys()].filter((name) => entries.get(name));
+  const required = ['SKILL.md', 'SKILL.en.md', 'LICENSE'];
+  if (!legacy) {
+    required.push('references/principles.md', 'knowledge-base/cryptography/index.md');
+    for (const folder of ['references/books/', 'references/worked-examples/']) {
+      if (!files.some((file) => file.startsWith(folder))) throw new Error(`Missing or empty directory: ${folder}`);
+    }
+  }
+  for (const file of required) {
+    if (!entries.get(file)) throw new Error(`Missing required file: ${file}`);
+  }
+  for (const file of ['SKILL.md', 'SKILL.en.md']) {
+    if (await readSkillName(path.join(dir, file)) !== SKILL_NAME) throw new Error(`Unexpected skill name: ${file}`);
+  }
+  if (files.some((file) => file.endsWith('/SKILL.md'))) throw new Error('Nested SKILL.md entry');
+  return digest(JSON.stringify([...entries].sort(([a], [b]) => a < b ? -1 : a > b ? 1 : 0)));
 }
 
-const REQUIRED_DIRS = ['commands', 'lenses', 'design-patterns', 'agents', 'knowledge-base', 'references'];
-
-async function ensureStateDirs() {
-  const stateRoot = path.join(HOME, '.math-skill');
-  const tempRoot = path.join(stateRoot, 'tmp');
-  const backupRoot = path.join(stateRoot, 'backups');
-  await fsp.mkdir(tempRoot, { recursive: true });
-  await fsp.mkdir(backupRoot, { recursive: true });
-  return { tempRoot, backupRoot };
-}
-
-async function movePath(source, destination, { deferSourceRemoval = false } = {}) {
-  await fsp.mkdir(path.dirname(destination), { recursive: true });
+async function inspect(target) {
+  if (!(await fsp.lstat(target)).isDirectory()) throw new Error('Linked or non-directory entry');
+  const marker = path.join(target, INSTALL_MARKER);
+  if (!await exists(marker) || !(await fsp.lstat(marker)).isFile()) throw new Error('Manual or unmarked installation');
+  let info;
   try {
-    await fsp.rename(source, destination);
-  } catch (error) {
-    if (error.code !== 'EXDEV') throw error;
-    // Preserve relative links when a custom platform home is on another device.
-    // Remove a partial copy on failure, while leaving the source untouched.
-    try {
-      await fsp.cp(source, destination, { recursive: true, force: false, errorOnExist: true, verbatimSymlinks: true });
-    } catch (copyError) {
-      await fsp.rm(destination, { recursive: true, force: true });
-      throw copyError;
-    }
-    if (!deferSourceRemoval) await fsp.rm(source, { recursive: true, force: true });
+    info = JSON.parse(await fsp.readFile(marker, 'utf8'));
+  } catch {
+    throw new Error('Unreadable installation marker');
   }
+  if (info?.package !== PACKAGE_JSON.name || info.skillName !== SKILL_NAME ||
+      typeof info.version !== 'string' || !/^\d+\.\d+\.\d+(?:[-+][\w.+-]+)?$/.test(info.version)) {
+    throw new Error('Unknown installation marker');
+  }
+  const legacy = /^3\.\d+\.\d+/.test(info.version) && info.digest === undefined;
+  const actual = await snapshot(target, { legacy });
+  if (!legacy && actual !== info.digest) throw new Error('Modified files or invalid installation digest');
+  return { version: info.version, legacy, digest: actual };
+}
+
+async function stage(tempDir, checksum) {
+  const copyOptions = {
+    recursive: true, force: false, errorOnExist: true,
+    filter: async (file) => {
+      const stat = await fsp.lstat(file);
+      if (!stat.isFile() && !stat.isDirectory()) throw new Error(`Unexpected runtime link: ${file}`);
+      return true;
+    },
+  };
+  await fsp.cp(RUNTIME, tempDir, copyOptions);
+  await fsp.cp(path.join(PACKAGE_ROOT, 'LICENSE'), path.join(tempDir, 'LICENSE'), copyOptions);
+  const marker = {
+    package: PACKAGE_JSON.name, version: PACKAGE_JSON.version, skillName: SKILL_NAME,
+    installedAt: new Date().toISOString(), digest: checksum,
+  };
+  await fsp.writeFile(path.join(tempDir, INSTALL_MARKER), JSON.stringify(marker, null, 2) + '\n', { flag: 'wx' });
+  await inspect(tempDir);
 }
 
 async function assertSafeTarget(target) {
-  // Resolve existing ancestors, but do not follow the final target symlink:
-  // replacing that link is safe and must leave its referent untouched.
+  // Check the physical parent even if a platform root is a symlink.
   async function resolveParent(directory) {
     try {
       return await fsp.realpath(directory);
@@ -242,147 +234,120 @@ async function assertSafeTarget(target) {
   }
 }
 
-async function moveLegacyDuplicates(platform, canonicalTarget, backupRoot) {
-  const skillsDir = PLATFORMS[platform].skillsDir;
-  if (!(await exists(skillsDir))) return [];
-  const moved = [];
-  const children = await fsp.readdir(skillsDir, { withFileTypes: true });
-  for (const child of children) {
-    if (!child.isDirectory()) continue;
-    const candidate = path.join(skillsDir, child.name);
-    if (path.resolve(candidate) === path.resolve(canonicalTarget)) continue;
-    const candidateSkillName = await readSkillName(path.join(candidate, 'SKILL.md'));
-    if (candidateSkillName !== SKILL_NAME) continue;
+// Keep the rollback copy on the target filesystem. Custom DSH_HOME can be
+// on another device, so only staging a new copy needs an EXDEV fallback.
+async function place(tempDir, target) {
+  try {
+    await fsp.rename(tempDir, target);
+  } catch (error) {
+    if (error.code !== 'EXDEV') throw error;
+    await fsp.mkdir(target);
     try {
-      await assertSafeTarget(candidate);
-    } catch (error) {
-      // A repository installed under a legacy name can also be the package
-      // executing this command. Keep that source in place and let doctor
-      // report the remaining duplicate instead of moving the running package.
-      console.warn(`! ${platform}: preserved duplicate: ${candidate}`);
-      console.warn(`  ${error.message}`);
-      continue;
+      await fsp.cp(tempDir, target, { recursive: true, force: false, errorOnExist: true });
+    } catch (copyError) {
+      await fsp.rm(target, { recursive: true, force: true });
+      throw copyError;
     }
-    const destination = path.join(backupRoot, `${platform}-duplicate-${child.name}-${Date.now()}`);
-    await movePath(candidate, destination);
-    moved.push({ source: candidate, backup: destination });
   }
-  return moved;
 }
 
-async function installPlatform(platform) {
-  const skillsDir = PLATFORMS[platform].skillsDir;
-  const target = path.join(skillsDir, SKILL_NAME);
-  await assertSafeTarget(target);
-  const { tempRoot, backupRoot } = await ensureStateDirs();
-  const runId = `${Date.now()}-${process.pid}`;
-  const tempDir = path.join(tempRoot, `${platform}-${runId}`);
-  // Keep rollback on the target filesystem, including custom DSH_HOME mounts.
-  const oldVersionBackup = path.join(skillsDir, `.math-skill-backup-${runId}`);
-  let oldVersionMoved = false;
-  let newVersionMoved = false;
+async function backupLegacy(platform, target, expected) {
+  // v3 did not track local edits. Keep *all* files, not just known resources.
+  await fsp.mkdir(BACKUPS, { recursive: true });
+  const backup = await fsp.mkdtemp(path.join(BACKUPS, `${platform}-v3-`));
   try {
-    await copyRuntime(tempDir);
-    await validateInstall(tempDir);
-    await fsp.mkdir(skillsDir, { recursive: true });
-    // lstat detects dangling links too. Never remove an old target if its
-    // backup failed; rollback may only remove a version placed by this run.
-    if (await exists(target)) {
-      await movePath(target, oldVersionBackup);
-      oldVersionMoved = true;
-    }
-    await movePath(tempDir, target, { deferSourceRemoval: true });
-    newVersionMoved = true;
-    await validateInstall(target);
+    await fsp.cp(target, backup, { recursive: true, force: false, errorOnExist: true });
+    if ((await inspect(backup)).digest !== expected.digest) throw new Error('Backup verification failed');
   } catch (error) {
-    if (newVersionMoved) await fsp.rm(target, { recursive: true, force: true });
-    if (oldVersionMoved) await movePath(oldVersionBackup, target);
+    // The original is still in place. Don't leave a partial backup that
+    // might be mistaken for a verified copy during a later recovery.
+    await fsp.rm(backup, { recursive: true, force: true });
     throw error;
-  } finally {
-    await fsp.rm(tempDir, { recursive: true, force: true });
   }
-  if (oldVersionMoved) await fsp.rm(oldVersionBackup, { recursive: true, force: true });
-  // Only relocate duplicate installs after the replacement is known good.
-  const movedDuplicates = await moveLegacyDuplicates(platform, target, backupRoot);
-  console.log(`\u2713 ${platform}: Math Skill ${PACKAGE_JSON.version} installed`);
-  console.log(`  ${target}`);
-  for (const duplicate of movedDuplicates) {
-    console.log(`  Removed duplicate: ${duplicate.source}`);
-    console.log(`  Backup: ${duplicate.backup}`);
-  }
+  console.log(`  Backup: ${backup}`);
 }
 
-async function doctorPlatform(platform) {
-  const skillsDir = PLATFORMS[platform].skillsDir;
-  const target = path.join(skillsDir, SKILL_NAME);
-  if (await exists(target)) {
-    try {
-      await validateInstall(target);
-    } catch (error) {
-      console.log(`! ${platform}: incomplete installation: ${error.message}`);
-      process.exitCode = 2;
-      return;
-    }
-  }
-  const skillFiles = await findSkillFiles(skillsDir, 5);
-  const matches = [];
-  for (const skillFile of skillFiles) {
-    const skillName = await readSkillName(skillFile);
-    if (skillName === SKILL_NAME) matches.push(skillFile);
-  }
-  if (matches.length === 0) {
-    console.log(`- ${platform}: Math Skill not installed`);
-    return;
-  }
-  if (matches.length > 1) {
-    console.log(`! ${platform}: ${matches.length} duplicate entries detected`);
-    for (const skillFile of matches) console.log(`  ${skillFile}`);
-    process.exitCode = 2;
-    return;
-  }
+async function applyChange(platform, target, previous, checksum) {
+  const parent = path.dirname(target);
+  let tempDir, rollbackDir;
+  const remove = (dir) => fsp.rm(dir, { recursive: true, force: true });
   try {
-    await validateInstall(path.dirname(matches[0]));
+    if (checksum) {
+      const tmp = path.join(STATE, 'tmp');
+      await fsp.mkdir(tmp, { recursive: true });
+      tempDir = await fsp.mkdtemp(path.join(tmp, `${platform}-`));
+      await stage(tempDir, checksum);
+    }
+    if (previous?.legacy) await backupLegacy(platform, target, previous);
+    await fsp.mkdir(parent, { recursive: true });
+    if (previous) {
+      rollbackDir = await fsp.mkdtemp(path.join(parent, '.math-skill-rollback-'));
+      await fsp.rename(target, path.join(rollbackDir, 'original'));
+    } else if (await exists(target)) {
+      throw new Error(`New installation appeared at ${target}, retry the command`);
+    }
+    let placed = false;
+    try {
+      if (previous) {
+        const check = await inspect(path.join(rollbackDir, 'original'));
+        if (check.digest !== previous.digest || check.version !== previous.version) {
+          throw new Error('Installation changed while preparing the update');
+        }
+      }
+      if (checksum) {
+        await place(tempDir, target);
+        placed = true;
+        if ((await inspect(target)).digest !== checksum) throw new Error('Installed content differs from package');
+      }
+    } catch (error) {
+      if (placed) await remove(target);
+      if (previous) await fsp.rename(path.join(rollbackDir, 'original'), target);
+      throw error;
+    }
+    if (previous) await remove(path.join(rollbackDir, 'original'));
+  } finally {
+    if (tempDir) await remove(tempDir);
+    // Never recursively clean a rollback folder after a failed restoration.
+    if (rollbackDir) await fsp.rmdir(rollbackDir).catch((error) => {
+      console.warn(`! Check rollback directory ${rollbackDir}: ${error.message}`);
+    });
+  }
+}
+
+async function runPlatform(platform, command, dryRun) {
+  const { matches, preferred } = await locate(platform);
+  const target = matches[0] || preferred;
+  if (!matches.length && command !== 'install') {
+    console.log(`- ${platform}: Math Skill not installed, skipped`);
+    return;
+  }
+  if (command !== 'doctor') await assertSafeTarget(target);
+  let previous;
+  try {
+    if (matches.length > 1) throw new Error(`${matches.length} duplicate entries detected`);
+    if (matches.length) {
+      if (path.basename(target) !== SKILL_NAME) throw new Error('Non-standard installation path');
+      previous = await inspect(target);
+    }
   } catch (error) {
-    console.log(`! ${platform}: incomplete installation: ${error.message}`);
+    console.log(`! ${platform}: ${error.message}. Preserved:\n  ${matches.join('\n  ')}`);
     process.exitCode = 2;
     return;
   }
-  const markerFile = path.join(path.dirname(matches[0]), INSTALL_MARKER);
-  let version = 'unknown';
-  if (await exists(markerFile)) {
-    try {
-      const marker = JSON.parse(await fsp.readFile(markerFile, 'utf8'));
-      version = marker.version || version;
-    } catch {}
-  }
-  console.log(`\u2713 ${platform}: single entry detected, version ${version}`);
-  console.log(`  ${matches[0]}`);
-}
-
-async function uninstallPlatform(platform) {
-  const skillsDir = PLATFORMS[platform].skillsDir;
-  if (!(await exists(skillsDir))) {
-    console.log(`- ${platform}: not installed`);
+  if (command === 'doctor') {
+    const state = previous.legacy ? 'legacy v3, no recorded digest' : 'integrity checked';
+    console.log(`✓ ${platform}: single managed entry, version ${previous.version} (${state})\n  ${target}`);
     return;
   }
-  const children = await fsp.readdir(skillsDir, { withFileTypes: true });
-  let removed = 0;
-  for (const child of children) {
-    if (!child.isDirectory() && !child.isSymbolicLink()) continue;
-    const candidate = path.join(skillsDir, child.name);
-    const skillName = await readSkillName(path.join(candidate, 'SKILL.md'));
-    let managedInstall = false;
-    try {
-      const marker = JSON.parse(await fsp.readFile(path.join(candidate, INSTALL_MARKER), 'utf8'));
-      managedInstall = marker.package === PACKAGE_JSON.name && marker.skillName === SKILL_NAME;
-    } catch {}
-    if (skillName !== SKILL_NAME && !managedInstall) continue;
-    await assertSafeTarget(candidate);
-    await fsp.rm(candidate, { recursive: true, force: true });
-    console.log(`\u2713 Removed: ${candidate}`);
-    removed += 1;
+  const checksum = command === 'uninstall' ? null : await snapshot(RUNTIME, { source: true });
+  const action = checksum ? `${previous ? 'update' : 'install'} Math Skill ${PACKAGE_JSON.version}` : 'uninstall Math Skill';
+  if (dryRun) {
+    console.log(`[dry-run] ${platform}: ${action}\n  ${target}`);
+    if (previous?.legacy) console.log(`  Back up v3 first under ${BACKUPS}`);
+    return;
   }
-  if (removed === 0) console.log(`- ${platform}: no Math Skill entry found`);
+  await applyChange(platform, target, previous, checksum);
+  console.log(`✓ ${platform}: ${action}\n  ${target}`);
 }
 
 async function main() {
@@ -393,7 +358,7 @@ async function main() {
   }
   const allowedCommands = ['install', 'update', 'doctor', 'uninstall'];
   if (!allowedCommands.includes(command)) throw new Error(`Unknown command: ${command}`);
-  const allowedOptions = ['--all', '--help', '-h', ...Object.keys(PLATFORMS).map((name) => `--${name}`)];
+  const allowedOptions = ['--all', '--dry-run', '--help', '-h', ...Object.keys(PLATFORMS).map((name) => `--${name}`)];
   for (const arg of args) {
     if (!allowedOptions.includes(arg)) throw new Error(`Unknown option: ${arg}`);
   }
@@ -403,9 +368,7 @@ async function main() {
   }
   const platforms = await selectPlatforms(args);
   for (const platform of platforms) {
-    if (command === 'install' || command === 'update') await installPlatform(platform);
-    else if (command === 'doctor') await doctorPlatform(platform);
-    else if (command === 'uninstall') await uninstallPlatform(platform);
+    await runPlatform(platform, command, args.includes('--dry-run'));
   }
 }
 

@@ -4,27 +4,27 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 export const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
+// Test inputs live in the repository. Resolve all content under the installed skill.
+export const skillRoot = (repo = ROOT) => path.resolve(repo, 'skills', 'math-research-activator');
+export const SKILL_ROOT = skillRoot();
 export const SOURCES = [
   'should-trigger-analysis.md', 'should-trigger-design.md',
   'should-trigger-knowledge.md', 'should-trigger-verification.md',
   'should-not-trigger.md', 'cross-domain-routing.md',
   'domain-router-isolation.md', 'knowledge-gap-protocol.md', 'mixed-language-routing.md',
+  'idea-to-architecture.md',
 ];
 const SCENARIOS = ['A', 'B', 'C', 'D', 'E'];
 const DOMAINS = ['ai', 'crypto', 'ai-crypto', 'shared', 'none'];
-const MATERIAL = /^(?:lenses|knowledge-base|design-patterns|references|agents)\//;
-const CRYPTO = /^(?:knowledge-base\/cryptography(?:\/|$)|references\/books\/(?:applied-cryptography|foundations-of-cryptography|introduction-to-modern-cryptography)(?:\.en)?\.md$)/;
+const CRYPTO = /^(?:knowledge-base\/cryptography(?:\/|$)|references\/books(?:\/|$)|references\/worked-examples\/security-reduction(?:\.en)?\.md$)/;
+const AI = /^references\/(?:principles|worked-examples\/(?:query-aware-compression|equivariance-check|sampling-shift))(?:\.en)?\.md$/;
 
 export function isolationProblem(domain, rel) {
   // Windows installations can report a different path casing.
   rel = rel.toLowerCase();
-  if (domain === 'none' && (MATERIAL.test(rel) || /(?:^|\/)skill(?:\.en)?\.md$/.test(rel))) {
-    return `scenario E loaded skill material: ${rel}`;
-  }
-  if (domain === 'ai' && (CRYPTO.test(rel) || /^references\/worked-examples\/security-reduction(?:\.en)?\.md$/.test(rel))) return `pure AI loaded crypto material: ${rel}`;
-  if (domain === 'crypto' && /^(?:design-patterns\/|references\/(?:gpu-friendly-math|construction-moves)(?:\.en)?\.md$|references\/worked-examples\/(?:query-aware-compression|equivariance-check)(?:\.en)?\.md$)/.test(rel)) {
-    return `pure crypto loaded AI construction/design material or GPU gate: ${rel}`;
-  }
+  if (domain === 'none') return `scenario E loaded skill material: ${rel}`;
+  if (domain === 'ai' && CRYPTO.test(rel)) return `pure AI loaded crypto material: ${rel}`;
+  if (domain === 'crypto' && AI.test(rel)) return `pure crypto loaded AI material: ${rel}`;
   return null;
 }
 
@@ -67,7 +67,7 @@ function artifactPolicy(root, domain, rel, seen = new Set()) {
   }
 }
 
-export function loadManifest(text, { root = ROOT } = {}) {
+export function loadManifest(text, { root = SKILL_ROOT } = {}) {
   const errors = [];
   const cases = [];
   const ids = new Set();
@@ -123,7 +123,7 @@ export function loadManifest(text, { root = ROOT } = {}) {
 }
 
 export function readManifest(root = ROOT) {
-  return loadManifest(readFileSync(path.join(root, 'tests/eval/cases.jsonl'), 'utf8'), { root });
+  return loadManifest(readFileSync(path.join(root, 'tests/eval/cases.jsonl'), 'utf8'), { root: skillRoot(root) });
 }
 
 export const norm = (s) => s.replace(/[\s\u3000]+/g, ' ').trim();
@@ -160,7 +160,7 @@ export function multisetDiff(a, b) {
 
 export function validateSuite(root = ROOT) {
   const { cases, errors } = readManifest(root);
-  if (cases.length < 70) errors.push(`manifest contains ${cases.length} valid cases; expected at least 70`);
+  if (cases.length < 76) errors.push(`manifest contains ${cases.length} valid cases; expected at least 76`);
   for (const source of SOURCES) {
     try {
       const extracted = extractPrompts(readFileSync(path.join(root, 'tests/eval', source), 'utf8'));

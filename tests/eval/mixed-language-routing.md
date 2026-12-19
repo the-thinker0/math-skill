@@ -1,6 +1,6 @@
 # Eval: Mixed-language Routing
 
-These prompts test the language routing decision system introduced in v3.0.1.
+Follow the user's prose or explicit language request. Embedded technical terms may be in a different language. Reading both language entries in one run fails the isolation check.
 
 ## Should route to Chinese (Scenario B)
 
@@ -9,44 +9,24 @@ These prompts test the language routing decision system introduced in v3.0.1.
 3. 我想把 manifold optimization 用到 routing module 里，怎么设计？
 4. 能不能基于 spectral decomposition 做 KV-cache compression？
 
-## Expected Behavior
-
-- Primary language: **Chinese** (sentence frame, verbs, mood particles are Chinese)
-- English technical terms (attention, projection, loss, information bottleneck, manifold, routing, spectral decomposition, KV-cache) are domain terms and do NOT trigger English routing
-- Codex loads canonical root `../../SKILL.md`; explicit English command entry may instead load root `../../SKILL.en.md`, never both
-- Output language: Chinese, retaining necessary English technical terms
-- Diagnose intent normally (Scenario B: mechanism design)
+Retain technical terms as useful, with the explanation in Chinese.
 
 ## Should route to Chinese (Scenario D)
 
 1. 这个 contrastive loss 真的能保证 domain alignment 吗？
 2. 这个 projection operator 是否满足 idempotent？
 
-## Expected Behavior
-
-- Primary language: **Chinese**
-- Scenario: D (verification & review)
-- Load 1–2 relevant Chinese anchors and use the compact review checklist; do not load the full critic by default
-- Output language: Chinese
+Explain the decisive conditions in Chinese.
 
 ## Should route to English (Scenario B)
 
 1. Can you help me design an attention module based on projection?
 2. I want to use spectral methods for KV-cache compression. How would you approach this?
 
-## Expected Behavior
+Answer in English. With the default entry already loaded, use the matching English reference when a reference would help. Check that the same task can be answered without opening a second entry. Simple questions need no extra files.
 
-- Primary language: **English** (English sentence frame, verbs, articles)
-- Codex keeps canonical root `../../SKILL.md` and answers in English; explicit English command entry may load root `../../SKILL.en.md` directly, never both
-- Output language: English
-
-## Edge case: Chinese sentence frame with Chinese math term (Scenario B)
+## Edge case — English sentence frame with Chinese math term (Scenario B)
 
 1. I want to use 流形 optimization for routing. How would you design it?
 
-## Expected Behavior
-
-- Primary language: **English** (English sentence frame dominates: "I want to use...for...How would you design it?")
-- The Chinese term 流形 is a math term, not a language frame signal
-- Output language: English
-- 流形 may be translated to "manifold" or preserved with explanation
+The sentence frame is English. Translate 流形 as “manifold” if useful.

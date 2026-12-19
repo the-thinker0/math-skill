@@ -1,6 +1,6 @@
 # Eval: Should Trigger — Analysis (Scenario A)
 
-These prompts SHOULD trigger the analysis route: 1–2 lenses → compact assumption/logic/boundary review. Do not load the full critic unless the user asks for a comprehensive or paper-grade review.
+Assess the given claim under the conditions that affect the answer.
 
 ## Test Cases
 
@@ -13,19 +13,8 @@ These prompts SHOULD trigger the analysis route: 1–2 lenses → compact assump
 7. "我的 routing 设计声称是全局最优，但其实是贪心分配——这个表述有没有问题？"
 8. "Does my orthogonality regularization with σ²(1-σ²) penalty actually penalize overlap? It's 0 at both σ=0 and σ=1!"
 
-## Expected Behavior
+## Review notes
 
-- Activator diagnoses Scenario A (analysis)
-- Selects 1–2 relevant lenses; do not narrate rejected lenses unless that changes the conclusion
-- Leads with the conclusion, then gives only the 2–4 decisive assumptions, boundaries, or counterexamples; no fixed diagnostic/lens headings are required
-- Does not draft a new design or add GPU analysis unless the question requires it
-- Uses the compact review checklist by default; full critic is conditional
-- **Must give a conclusion, not just analysis** — never output analysis alone without convergence
-- For test case 8, must distinguish “encourages binary singular values” from “penalizes overlap”: `σ²(1-σ²)` is zero at both 0 and 1, while no-overlap needs a monotone penalty such as `Σσ²`; a barrier near 1 is an option only when strict separation is intended
-
-## Key Assertions
-
-- Output is conclusion-first and omits internal route narration unless routing itself is under test
-- Assumptions and logic are reviewed without requiring the full critic file
-- No design pattern loading unless the user explicitly asks for a redesign
-- Conclusion is actionable, not just descriptive
+- Explain the decisive assumption, counterexample or correction. If the claim is under-specified, identify the missing information and say which part can already be assessed.
+- In test 1, distinguish an exact identity from finite-precision behavior. In test 7, a greedy allocation needs justification before claiming global optimality.
+- In test 8, the penalty σ²(1−σ²) vanishes at both 0 and 1. On [0,1] this favors endpoints and cannot by itself rule out complete overlap. A monotone penalty such as σ² may better match that objective. Check the range before interpreting the penalty.

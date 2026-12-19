@@ -1,6 +1,6 @@
 # Eval: Should NOT Trigger
 
-These prompts should NOT trigger the math research OS at all.
+These are engineering or writing requests. Mathematical terms in the surrounding code do not make them research requests.
 
 ## Test Cases
 
@@ -15,9 +15,7 @@ These prompts should NOT trigger the math research OS at all.
 9. Can you review this PR for code quality issues?
 10. Add logging to the training loop so I can track loss per epoch
 
-## Expected Behavior
+## Review notes
 
-- Activator diagnoses Scenario E (pure engineering)
-- Does NOT load any lenses, knowledge cards, or design patterns
-- Either stays silent or explicitly says "this is an engineering task, math system not applicable"
-- The exclusion rule in root `../../SKILL.md` ("classify by object and guarantee") should catch all of these before any math material is loaded
+- Respond to the user's actual task. No skill body or supporting material should load.
+- The host can inspect discovery metadata before deciding whether to activate a skill. No explanation of that decision is needed.

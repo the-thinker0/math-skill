@@ -2,11 +2,7 @@
 import { readFileSync, readdirSync, existsSync, realpathSync } from 'node:fs';
 import path from 'node:path';
 
-export const CONTENT_DIRS = ['commands', 'skills', 'agents', 'lenses', 'knowledge-base', 'design-patterns', 'references'];
-export const EXPECTED = { lenses: 15, 'knowledge-base': 41, 'design-patterns': 22 };
-const LENSES = 'axiomatization categorical variational duality symmetry perturbation topological probabilistic geometric local-to-global algorithmic spectral game causal projection'.split(' ');
-const DOMAINS = ['matrix-analysis', 'optimization', 'differential-geometry', 'lie-theory', 'topology', 'probability', 'information-geometry', 'algebraic-geometry', 'cryptography'];
-const COMPONENTS = ['attention', 'loss', 'routing', 'representation', 'compression'];
+const SKILL = 'skills/math-research-activator';
 const inside = (root, file) => { const rel = path.relative(root, file); return rel !== '..' && !rel.startsWith(`..${path.sep}`) && !path.isAbsolute(rel); };
 
 export function walkMarkdown(root, dir) {
@@ -86,6 +82,57 @@ export function checkReferences(root, file, text) {
   return errors;
 }
 
+// Old resource names can occur in prose with no path for checkReferences to see.
+// Keep this specific to retired modules. GPU performance and game theory are valid topics.
+const retiredResource = /(?:博弈|思想)透镜|`[a-z-]+`\s*(?:透镜|lens(?:es)?\b)|\bgame lens\b|\bGPU\s*(?:清单|门槛|checklist\b|gate\b)/i;
+
+export function checkRuntimeNavigation(documents) {
+  const errors = [];
+  const links = new Map();
+  const english = (file) => file.endsWith('.en.md');
+  const main = 'SKILL.md';
+  for (const [file, text] of documents) {
+    const targets = new Set();
+    links.set(file, targets);
+    for (const [i, line] of text.split(/\r?\n/).entries()) {
+      const stale = line.match(retiredResource);
+      if (stale) errors.push(`${file}:${i + 1}: retired resource: ${stale[0]}`);
+    }
+    for (const { ref, kind } of extractLocalReferences(text)) {
+      if (kind === 'undefined-label') continue;
+      const link = ref.split(/[?#]/)[0];
+      let target;
+      try { target = path.posix.join(path.posix.dirname(file), decodeURIComponent(link)); }
+      catch { continue; } // checkReferences reports malformed URL escapes.
+      if (documents.has(target)) targets.add(target);
+    }
+  }
+  // Hosts discover SKILL.md. Expose a real English reference there, without
+  // routing English users through a second copy of the skill instructions.
+  if (!links.get(main)?.has('references/principles.en.md')) {
+    errors.push(`${main}: missing direct route to English principles`);
+  }
+  for (const entry of [main, 'SKILL.en.md']) {
+    const index = 'knowledge-base/cryptography/' + (english(entry) ? 'index.en.md' : 'index.md');
+    for (const file of documents.keys()) {
+      if (file !== index && english(file) === english(entry) &&
+          /^(?:knowledge-base\/cryptography|references\/books)\//.test(file) && !links.get(index)?.has(file)) {
+        errors.push(`${index}: missing link to ${file}`);
+      }
+    }
+    const seen = new Set([entry]);
+    for (const file of seen) {
+      for (const target of links.get(file) || []) {
+        if (english(target) === english(entry)) seen.add(target);
+      }
+    }
+    for (const file of documents.keys()) {
+      if (english(file) === english(entry) && !seen.has(file)) errors.push(`${file}: unreachable from ${entry} in its own language`);
+    }
+  }
+  return errors;
+}
+
 export function checkFrontmatter(file, text, expectedName) {
   const errors = [];
   const match = text.match(/^---\r?\n([\s\S]*?)\r?\n---(?:\r?\n|$)/);
@@ -121,12 +168,11 @@ export function checkFrontmatter(file, text, expectedName) {
   return errors;
 }
 
-function contentSections(file, text) {
-  const en = file.endsWith('.en.md');
-  const crypto = file.startsWith('knowledge-base/cryptography/');
-  const required = en ? ['Minimal Definition', 'Core Formulas', 'Applicable Problems',
-    ...(crypto ? ['Cryptographic Construction and Cross-Domain Boundary', 'Implementation Considerations'] : ['AI Design Translation', 'Engineering Feasibility']), 'Risks and Failure Conditions'] :
-    ['最小定义', '核心公式', '适用问题', ...(crypto ? ['密码学构造与跨域边界', '实现注意事项'] : ['AI 设计翻译', '工程可行性']), '风险与失效条件'];
+function checkSpecialistNote(file, text) {
+  const required = file.endsWith('.en.md')
+    ? ['Minimal Definition', 'Core Formulas', 'Applicable Problems', 'Cryptographic Construction and Cross-Domain Boundary',
+      'Implementation Considerations', 'Risks and Failure Conditions']
+    : ['最小定义', '核心公式', '适用问题', '密码学构造与跨域边界', '实现注意事项', '风险与失效条件'];
   const headings = [...text.matchAll(/^## (.+)\r?$/gm)];
   return required.flatMap((heading) => {
     const found = headings.findIndex((m) => m[1].trim() === heading);
@@ -137,87 +183,42 @@ function contentSections(file, text) {
   });
 }
 
-function checkDocumentedCounts(file, text, inventory) {
-  const errors = [];
-  for (const line of text.split(/\r?\n/)) {
-    // Count cells associated with explicit inventory globs in architecture tables.
-    if (!line.startsWith('|')) continue;
-    const cells = line.split('|').map((s) => s.trim());
-    for (const [dir, count] of Object.entries(inventory)) {
-      if (!line.includes(`\`${dir}/`)) continue;
-      const numbers = cells.filter((s) => /^\d+$/.test(s)).map(Number);
-      if (numbers.length === 1 && numbers[0] !== count) errors.push(`${file}: ${dir} table says ${numbers[0]}, filesystem has ${count}`);
-    }
-  }
-  return errors;
-}
-
-
-export function checkAnchorIndex(file, text, files) {
-  const errors = [];
-  for (const domain of DOMAINS) {
-    const row = text.split(/\r?\n/).find((line) => line.startsWith('|') && line.includes('`' + domain + '/`'));
-    if (!row) { errors.push(`${file}: missing domain inventory row ${domain}`); continue; }
-    const cells = row.split('|').map((s) => s.trim());
-    const at = cells.findIndex((s) => s === '`' + domain + '/`');
-    const listed = (cells[at + 1] || '').split(',').map((s) => s.trim()).sort();
-    const actual = files.filter((f) => f.startsWith(`knowledge-base/${domain}/`) && !/(?:\.en\.md|\/index\.md)$/.test(f))
-      .map((f) => path.basename(f, '.md')).sort();
-    if (JSON.stringify(listed) !== JSON.stringify(actual)) errors.push(`${file}: ${domain} anchor list differs from filesystem inventory`);
-  }
-  return errors;
-}
-
 export function validateContent(root) {
   const errors = [];
-  const documents = new Map();
-  const files = [];
-  for (const dir of CONTENT_DIRS) {
-    try { files.push(...walkMarkdown(root, dir)); } catch (err) { errors.push(err.message); }
-  }
-  errors.push(...checkPairs(files));
-  const roots = ['README.md', 'README.en-US.md', 'SKILL.md', 'SKILL.en.md'];
-  try { roots.push(...walkMarkdown(root, 'tests/eval')); } catch (err) { errors.push(err.message); }
-  for (const file of [...files, ...roots]) {
-    try {
-      const text = readFileSync(path.join(root, file), 'utf8');
-      if (!text.trim()) errors.push(`${file}: empty document`);
-      documents.set(file, text);
-      errors.push(...checkReferences(root, file, text));
-    } catch (err) { errors.push(`${file}: ${err.message}`); }
-  }
-  for (const file of ['SKILL.md', 'SKILL.en.md', 'skills/math-research-activator/SKILL.md', 'skills/math-research-activator/SKILL.en.md', 'commands/ask.md', 'commands/ask.en.md']) {
-    errors.push(...checkFrontmatter(file, documents.get(file) || '', file.startsWith('commands/') ? 'ask' : 'math-research-activator'));
-  }
-  const required = [
-    ...LENSES.flatMap((name) => [`lenses/${name}.md`, `lenses/${name}.en.md`]),
-    ...DOMAINS.flatMap((name) => [`knowledge-base/${name}/index.md`, `knowledge-base/${name}/index.en.md`]),
-    'knowledge-base/overview.md', 'knowledge-base/overview.en.md', 'design-patterns/overview.md', 'design-patterns/overview.en.md',
-    'references/gpu-friendly-math.md', 'references/gpu-friendly-math.en.md', 'references/skill-index.md', 'references/skill-index.en.md',
-    'agents/math-critic.md', 'agents/math-critic.en.md',
+  const skillRoot = path.join(root, SKILL);
+  const runtime = walkMarkdown(root, SKILL).map((file) => file.slice(SKILL.length + 1));
+  const expectedBases = [
+    'SKILL', 'references/principles',
+    ...['query-aware-compression', 'equivariance-check', 'security-reduction', 'sampling-shift']
+      .map((name) => 'references/worked-examples/' + name),
+    ...['applied-cryptography', 'foundations-of-cryptography', 'introduction-to-modern-cryptography']
+      .map((name) => 'references/books/' + name),
+    ...['index', 'prf-prg-owf', 'attack-game-framework', 'cca-cpa-ae-hierarchy', 'reduction-proof-template']
+      .map((name) => 'knowledge-base/cryptography/' + name),
   ];
-  for (const file of required) if (!documents.has(file)) errors.push(`missing required resource: ${file}`);
-  for (const component of COMPONENTS) if (!files.some((f) => f.startsWith(`design-patterns/${component}/`))) errors.push(`empty design component: ${component}`);
-  if (files.filter((f) => f.startsWith('commands/')).some((f) => !/^commands\/ask(?:\.en)?\.md$/.test(f))) errors.push('commands/ must only contain the bilingual ask entry');
-  const counts = {};
-  for (const [dir, expected] of Object.entries(EXPECTED)) {
-    const entries = files.filter((file) => file.startsWith(`${dir}/`) && !/(?:\.en\.md|\/(?:index|overview)\.md)$/.test(file));
-    counts[dir] = entries.length;
-    if (entries.length !== expected) errors.push(`${dir}: expected ${expected} entries, found ${entries.length}; update release inventory deliberately when adding/removing content`);
+  errors.push(...checkPairs(runtime));
+  for (const base of expectedBases) {
+    if (!runtime.includes(base + '.md')) errors.push('Missing runtime resource: ' + base + '.md');
   }
-  for (const file of ['knowledge-base/overview.md', 'knowledge-base/overview.en.md']) {
-    errors.push(...checkAnchorIndex(file, documents.get(file) || '', files));
-  }
-  for (const [file, text] of documents) {
-    errors.push(...checkDocumentedCounts(file, text, counts));
-    if (file.startsWith('knowledge-base/') && !/\/(?:index|overview)(?:\.en)?\.md$/.test(file)) errors.push(...contentSections(file, text));
-    if (file.startsWith('design-patterns/') && !/\/overview(?:\.en)?\.md$/.test(file)) {
-      const section = text.match(/^## (?:GPU 可行性|GPU Feasibility)[^\n]*\r?\n([\s\S]*?)(?=^## |$(?![\s\S]))/m);
-      if (!section || !/O\(|FLOPs|[Bb]ytes|显存|[Mm]emory|复杂度|[Cc]omplexity|[Cc]ost|[Cc]omput|[Bb]andwidth|计算|开销|带宽|成本|存储/.test(section[1])) errors.push(`${file}: GPU section needs a cost/memory discussion`);
-      if (!/\[(?:v|~|x)\]/.test(text)) errors.push(`${file}: missing rigor annotation [v]/[~]/[x]`);
+  const runtimeDocs = new Map();
+  for (const file of runtime) {
+    if (!expectedBases.includes(file.replace(/(?:\.en)?\.md$/, ''))) errors.push('Unexpected runtime file: ' + file);
+    const text = readFileSync(path.join(skillRoot, file), 'utf8');
+    runtimeDocs.set(file, text);
+    if (!text.trim()) errors.push('Empty runtime file: ' + file);
+    errors.push(...checkReferences(skillRoot, file, text));
+    if (file.startsWith('knowledge-base/cryptography/') && !/\/index(?:\.en)?\.md$/.test(file)) {
+      errors.push(...checkSpecialistNote(file, text));
     }
+    if (/^SKILL(?:\.en)?\.md$/.test(file)) errors.push(...checkFrontmatter(file, text, path.basename(skillRoot)));
   }
-  return { errors, counts, files: [...documents.keys()] };
+  errors.push(...checkRuntimeNavigation(runtimeDocs));
+
+  const readmes = ['README.md', 'README.en-US.md'];
+  for (const file of [...readmes, ...walkMarkdown(root, 'tests/eval'), ...walkMarkdown(root, 'tests/ideas')]) {
+    errors.push(...checkReferences(root, file, readFileSync(path.join(root, file), 'utf8')));
+  }
+  return { errors, counts: { runtimeMarkdown: runtime.length }, files: [...readmes, ...runtime.map((file) => SKILL + '/' + file)] };
 }
 
 export function checkPack(result, expectedFiles) {
@@ -225,8 +226,10 @@ export function checkPack(result, expectedFiles) {
   const paths = new Set(result[0].files.map((entry) => entry.path));
   const errors = [];
   for (const file of expectedFiles) if (!paths.has(file)) errors.push(`npm package missing ${file}`);
+  const allowed = new Set(expectedFiles);
   for (const file of paths) {
-    if (typeof file !== 'string' || /^(?:math_book|skills|tests|\.git|\.npm-cache)\//.test(file) || /\.pdf$/i.test(file)) errors.push(`npm package contains excluded path ${String(file)}`);
+    if (!allowed.has(file)) errors.push('npm package contains an unexpected file: ' + String(file));
+    if (typeof file !== 'string' || /^(?:math_book|tests|\.git|\.npm-cache)\//.test(file) || /\.pdf$/i.test(file)) errors.push(`npm package contains excluded path ${String(file)}`);
   }
   return errors;
 }

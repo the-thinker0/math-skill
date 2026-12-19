@@ -23,14 +23,10 @@ node_modules/
 
 # Local-only math source PDFs — build-time input for book distillation.
 # Never shipped: large (110MB+) and mostly copyrighted. The published skill
-# ships only the distilled references/books/*.md, which are self-sufficient.
+# ships only the distilled book summaries, which are self-sufficient.
 math_book/
 
 # Defense-in-depth: never commit any PDF anywhere in the repo.
 # (math_book/ above already excludes the known location; this catches any
 # PDF accidentally placed inside skills/, commands/, references/, docs/, etc.)
 *.pdf
-
-# Machine-local matplotlib font cache written by the usability probe scripts.
-# Regenerated on any machine that reruns them; not part of the recorded runs.
-tests/usability/runs/**/.mplconfig/

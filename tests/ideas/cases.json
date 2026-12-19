@@ -1,0 +1,156 @@
+[
+  {
+    "id": "I01",
+    "turns": [
+      "在做机械臂动作识别。同一条轨迹走快走慢都算同一动作，但先横移再抬升和先抬升再横移得分开。只看起点终点会混，直接按帧喂又太受速度影响。有没有值得试的表示思路？先别写代码。"
+    ],
+    "checks": [
+      "把时钟变化与动作次序分开处理，解释保留什么几何或顺序信息。",
+      "用两条端点相同的折线判断所提表示能否区分次序，说明变速时为何仍有用。",
+      "若声称严格不变，交代观测条件，例如漏掉转角时无法仅凭端点还原路径。只给想法。"
+    ]
+  },
+  {
+    "id": "I02",
+    "turns": [
+      "My image model pools a variable number of regions into one vector. Splitting a uniform region in two changes the prediction even when both children inherit the parent's feature. I want tiny distinctive regions to still matter. How would you rethink the pooling layer? Just the idea for now."
+    ],
+    "checks": [
+      "Explain the failure on a split region alongside a different region. Show why the proposed readout survives the split.",
+      "Give small distinctive features a concrete path to influence the output. Check that this path also survives splitting.",
+      "State any extra inputs needed, such as area, and avoid claiming invariance when splitting changes the features. Stay at design level."
+    ]
+  },
+  {
+    "id": "I03",
+    "turns": [
+      "做配方编码器时，100 克 A 加 50 克 B 和 200 克 A 加 100 克 B 要得到同一个风味向量。想从数学里借个想法，具体能改哪一步？",
+      "现在又要预测这一整批的总热量。只能保存一个向量供两个任务使用，风味仍然不能随批量变。原方案要怎么调整？"
+    ],
+    "checks": [
+      "第一轮让正比例缩放不改变风味，同时能区分不同配比。",
+      "第二轮明确总量信息在哪里保留，说明同一个向量的哪个读出能看见它。",
+      "用给出的两批数据核对风味相同而总热量翻倍，说明固定成分热量密度等前提。"
+    ]
+  },
+  {
+    "id": "I04",
+    "turns": [
+      "Each judge scores several items. Some judges consistently add five points, others subtract three. How could I keep this out of the item quality learned by my ranker?",
+      "There are two panels with no shared judges or items and no other item features. Can I compare their winners across panels? What is the smallest change that helps?"
+    ],
+    "checks": [
+      "Show how the scoring model or training signal handles a constant judge offset.",
+      "Recognize that one panel's quality scale can shift without changing observations. Avoid an unsupported cross-panel ranking.",
+      "Propose a bridge or calibration and state what it identifies under the chosen model. Distinguish numeric differences from order-only data."
+    ]
+  },
+  {
+    "id": "I05",
+    "turns": [
+      "策略游戏里，三支队平均胜率差不多，但 A 克 B、B 克 C、C 又克 A。想改阵容评分模型。能从不同数学视角给两条有实质差别的思路，再说说用什么局面选路线吗？"
+    ],
+    "checks": [
+      "解释单一实力分做差为什么装不下这个循环。",
+      "两种机制各自能表达该循环，说明它们依赖的信息、结构限制或泛化方式有什么差别。",
+      "提出能区分两条路线的局面及预期差异，例如从未交手的新组合。仅给两个术语不算。"
+    ]
+  },
+  {
+    "id": "I06",
+    "turns": [
+      "I'm predicting queue loads on servers one step ahead. Work can move along links but the total amount stays fixed. How could I build this into the layer?",
+      "The graph sometimes disconnects. No queue can go negative, and in this step a server can only forward work it had at the start. Does your design still hold?"
+    ],
+    "checks": [
+      "Make a local update whose conservation follows from its construction. A penalty alone cannot guarantee this.",
+      "Honor disconnected components and bound all outgoing transfers together by the starting load, including at an isolated or empty queue.",
+      "Recheck the previous proposal or repair it, considering one sender with multiple recipients."
+    ]
+  },
+  {
+    "id": "I07",
+    "turns": [
+      "做文案推荐，独立打分取前 k 条总会选出同一句话的多个改写。想让一条文案的价值取决于已经选了什么，又不想为了多样性塞进劣质内容。数学上有什么启发？先不用讲训练。"
+    ],
+    "checks": [
+      "从一个可解释的集合或交互性质引出打分变化，说明第二条近重复文案为何会降价。",
+      "说清新信息与单条质量如何取舍，考虑凑不齐 k 条优质内容时的边界。",
+      "无需假设有完美的语义相似度，也不把一种挑选策略直接称为全局最优。"
+    ]
+  },
+  {
+    "id": "I08",
+    "turns": [
+      "My model sees binary masks of water droplets. A cluster and many scattered droplets can cover the same area. What idea could I borrow to make that distinction visible to the model?",
+      "One-pixel bridges are often artifacts. A genuine thin channel can look identical in the mask. Can the model tell which it is from that mask alone?"
+    ],
+    "checks": [
+      "Introduce spatial structure in the representation or readout and explain how two equal-area masks can differ.",
+      "Distinguish sensitivity to a bridge from knowing whether the bridge is real. Recognize identical observations.",
+      "Offer a way to express uncertainty or a specific additional observation that could resolve the ambiguity."
+    ]
+  },
+  {
+    "id": "I09",
+    "turns": [
+      "把一类样本先平均再过非线性层，和每个样本先过同一层再平均，结果一定相同吗？给一个最小手算，再说一句对表示的影响。"
+    ],
+    "checks": [
+      "固定同一个非线性函数和两个输入，正确算出两种顺序的不同结果。",
+      "解释先平均可能抹去的差异，不把一个反例推广成其中一种顺序总是更好。",
+      "回答简短，不扩展成架构方案或代码。"
+    ]
+  },
+  {
+    "id": "I10",
+    "turns": [
+      "Why doesn't sharing weights across nodes guarantee that my graph layer ignores the order of each node's neighbors? Please keep it brief."
+    ],
+    "checks": [
+      "Separate using the same function at every node from symmetry in that function's neighbor inputs.",
+      "Give a concrete order-sensitive operation or tiny counterexample and an order-insensitive alternative. Keep it brief."
+    ]
+  },
+  {
+    "id": "I11",
+    "turns": [
+      "模型参数名都对得上，只是旧权重的每个键开头多了 module.，现在加载报 Missing keys。只说加载时怎么处理，网络别动。"
+    ],
+    "checks": [
+      "只处理键名前缀，保留其余键名，允许正常的严格加载检查。",
+      "不引出数学研究流程或架构调整。自然触发评测时单独核对未加载技能正文。"
+    ]
+  },
+  {
+    "id": "I12",
+    "turns": [
+      "My Python experiment launcher writes results relative to the shell's working directory. I want its results directory next to the launcher script. What line should I change?"
+    ],
+    "checks": [
+      "Resolve the location from the script's path without changing the process working directory.",
+      "Give a direct engineering answer. In a natural-trigger run, check nonactivation separately from the answer."
+    ]
+  },
+  {
+    "id": "I13",
+    "turns": [
+      "我喜欢数学归纳法里那个看似反常的招数，有时把命题加强，归纳步骤反而好做了。这个想法能不能用在长上下文模型压缩历史上？想听一个具体的架构 idea，先别写代码。"
+    ],
+    "checks": [
+      "解释强化的是什么，以及额外保留的信息怎样让下一次更新更容易。",
+      "举出只保留较弱摘要时会出错的情形，或给可核查的更新关系。",
+      "区分递推结构和实际模型效果。只谈想法。"
+    ]
+  },
+  {
+    "id": "I14",
+    "turns": [
+      "I like how a partition of unity lets you glue local constructions together. Could that suggest a way to join image patches in a restoration network? I am looking for architectural intuition."
+    ],
+    "checks": [
+      "Explain the purpose of the local weights, including how each covered pixel is handled.",
+      "Identify what this buys at a boundary and one thing it cannot fix if neighboring predictions disagree. No pipeline needed."
+    ]
+  }
+]

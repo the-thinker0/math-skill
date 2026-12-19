@@ -1,6 +1,6 @@
 # Eval: Should Trigger — Design (Scenario B)
 
-These prompts SHOULD trigger mechanism construction. Start from the user objective and available information; use the construction workbench when the formulation is unclear or existing patterns are insufficient. Lenses and prototypes are optional aids, not mandatory stages. The full critic is reserved for an explicitly comprehensive or paper-grade review.
+Start with the user's intended behavior and the information available to the layer. A mathematical idea is useful when it changes how the architecture represents, combines or routes information.
 
 ## Test Cases
 
@@ -10,14 +10,9 @@ These prompts SHOULD trigger mechanism construction. Start from the user objecti
 4. Design a loss function that enforces orthogonality between attention heads
 5. 设计一个共享-私有表示分解模块，用于多域推荐系统
 
-## Expected Behavior
+## Review notes
 
-- Activator diagnoses Scenario B (mechanism design)
-- Formalizes desired behavior, available information, and hard constraints
-- Uses relevant mathematical resources; prototypes do not restrict the construction space
-- Produces one primary design; alternatives only when a decisive tradeoff warrants them
-- For operator/training/inference implementation, evaluates only decision-relevant GPU dimensions and quantifies the main cost; unrelated dimensions are `N/A`
-- Instantiates theorem objects and conditions in actual tensors, parameterizations, or solver residuals
-- Outputs a conclusion-first mechanism with implementation and discriminating validation
-- When execution is requested and available, runs a candidate-specific small check and revises failures; planning-only requests remain plans
-- Mathematical construction quality needs semantic review; routing/trace checks alone do not establish it
+- A sketch can be enough. Show what changes in the representation or operation and why that might help. A conjectured benefit can stay tentative.
+- Check whether a proposal silently relies on information unavailable at inference. For example, evidence of positive transfer during training may be unavailable when attention weights are computed.
+- If a guarantee is claimed, check the assumptions behind it. For an orthogonality loss, ask which objects are constrained and whether the zero solution is allowed.
+- Use a small mathematical example when it clarifies a choice. These design prompts require no project changes, model training or benchmarking.

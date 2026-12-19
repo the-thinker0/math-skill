@@ -8,7 +8,9 @@ import { spawnSync } from 'node:child_process';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const skillName = 'math-research-activator';
-const runtimeDirs = ['commands', 'lenses', 'design-patterns', 'agents', 'knowledge-base', 'references'];
+const marker = '.math-skill-install.json';
+const samples = ['references/principles.md', 'references/books/sample.md', 'references/worked-examples/example.md',
+  'knowledge-base/cryptography/index.md', 'extra/nested/notes.txt'];
 const entry = '---\nname: math-research-activator\ndescription: Fixture\n---\n';
 
 async function fixture(t, packageLocation = 'package') {
@@ -16,19 +18,20 @@ async function fixture(t, packageLocation = 'package') {
   t.after(() => fs.rm(dir, { recursive: true, force: true }));
   const home = path.join(dir, 'home');
   const pkg = path.join(dir, packageLocation);
+  const runtime = path.join(pkg, 'skills', skillName);
   const cli = path.join(pkg, 'bin', 'math-skill.cjs');
   const hook = path.join(dir, 'isolate.cjs');
   await fs.mkdir(path.dirname(cli), { recursive: true });
   await fs.mkdir(home, { recursive: true });
   await fs.copyFile(path.join(root, 'bin', 'math-skill.cjs'), cli);
-  await fs.writeFile(path.join(pkg, 'package.json'), JSON.stringify({ name: 'math-skill', version: '0.0.0-test' }));
-  await fs.writeFile(path.join(pkg, 'SKILL.md'), entry);
-  await fs.writeFile(path.join(pkg, 'SKILL.en.md'), entry + 'English fixture\n');
+  await fs.writeFile(path.join(pkg, 'package.json'), JSON.stringify({ name: 'math-skill', version: '4.0.0' }));
+  await fs.mkdir(runtime, { recursive: true });
+  await fs.writeFile(path.join(runtime, 'SKILL.md'), entry);
+  await fs.writeFile(path.join(runtime, 'SKILL.en.md'), entry + 'English fixture\n');
   await fs.writeFile(path.join(pkg, 'LICENSE'), 'Fixture license\n');
-  for (const name of runtimeDirs) {
-    await fs.mkdir(path.join(pkg, name));
-    await fs.writeFile(path.join(pkg, name, 'sample.md'), `${name} Chinese\n`);
-    await fs.writeFile(path.join(pkg, name, 'sample.en.md'), `${name} English\n`);
+  for (const name of samples) {
+    await fs.mkdir(path.dirname(path.join(runtime, name)), { recursive: true });
+    await fs.writeFile(path.join(runtime, name), `${name} fixture\n`);
   }
   // Stub only the child's home lookup; never read or change the real home.
   await fs.writeFile(hook, `
@@ -37,7 +40,9 @@ const fs = require('node:fs');
 const path = require('node:path');
 const rename = fs.promises.rename;
 const copy = fs.promises.cp;
+const staged = (source) => path.dirname(source) === path.join(process.env.MATH_SKILL_TEST_HOME, '.math-skill', 'tmp');
 fs.promises.cp = async (source, target, options) => {
+  if (process.env.MATH_SKILL_TEST_BACKUP_FAILURE === source) throw new Error('simulated v3 backup failure');
   if (process.env.MATH_SKILL_TEST_COPY_FAILURE === target) {
     await fs.promises.mkdir(target, { recursive: true });
     await fs.promises.writeFile(path.join(target, 'partial-copy.txt'), 'partial');
@@ -51,19 +56,19 @@ fs.promises.rename = async (source, target) => {
     error.code = 'EACCES';
     throw error;
   }
-  if (process.env.MATH_SKILL_TEST_EXDEV_TARGET === target && source.includes(path.sep + 'tmp' + path.sep)) {
+  if (process.env.MATH_SKILL_TEST_EXDEV_TARGET === target && staged(source)) {
     const error = new Error('simulated cross-device staging');
     error.code = 'EXDEV';
     throw error;
   }
   const result = await rename(source, target);
-  if (process.env.MATH_SKILL_TEST_CORRUPT_TARGET === target && source.includes(path.sep + 'tmp' + path.sep)) {
+  if (process.env.MATH_SKILL_TEST_CORRUPT_TARGET === target && staged(source)) {
     await fs.promises.unlink(path.join(target, 'SKILL.en.md'));
   }
   return result;
 };
 `);
-  const target = (platform = 'codex') => path.join(home, `.${platform}`, 'skills', skillName);
+  const target = (platform = 'agents') => path.join(home, `.${platform}`, 'skills', skillName);
   const run = (args, env = {}) => {
     const stdoutPath = path.join(dir, 'stdout.txt');
     const stderrPath = path.join(dir, 'stderr.txt');
@@ -83,25 +88,163 @@ fs.promises.rename = async (source, target) => {
     assert.ifError(result.error);
     return { ...result, stdout: readFileSync(stdoutPath, 'utf8'), stderr: readFileSync(stderrPath, 'utf8') };
   };
-  return { dir, home, pkg, target, run };
+  return { dir, home, pkg, runtime, target, run };
 }
 
 function succeeds(result) {
   assert.equal(result.status, 0, result.stderr || result.stdout);
 }
 
-test('install/update/doctor/uninstall work from another cwd and preserve bilingual runtime', async (t) => {
+function protectedEntry(result, reason) {
+  assert.equal(result.status, 2, result.stderr || result.stdout);
+  assert.match(result.stdout, reason);
+}
+
+async function legacy(f, platform = 'codex') {
+  const dir = f.target(platform);
+  await fs.mkdir(path.join(dir, 'lenses'), { recursive: true });
+  await fs.writeFile(path.join(dir, 'SKILL.md'), entry + 'local changes');
+  await fs.writeFile(path.join(dir, 'SKILL.en.md'), entry);
+  await fs.writeFile(path.join(dir, 'LICENSE'), 'old license');
+  await fs.writeFile(path.join(dir, 'lenses', 'custom.md'), 'user data');
+  await fs.writeFile(path.join(dir, marker), JSON.stringify({ package: 'math-skill', version: '3.3.7', skillName }));
+  return dir;
+}
+
+test('all platforms get one bilingual runtime, extra files and the package license from another cwd', async (t) => {
   const f = await fixture(t);
+  await fs.writeFile(path.join(f.pkg, 'SKILL.md'), 'wrong source');
   succeeds(f.run(['install', '--all']));
-  for (const platform of ['codex', 'claude', 'dsh']) {
-    assert.equal(await fs.readFile(path.join(f.target(platform), 'SKILL.en.md'), 'utf8'), entry + 'English fixture\n');
+  const targets = ['agents', 'claude', 'dsh'].map(f.target);
+  for (const target of targets) {
+    assert.equal(await fs.readFile(path.join(target, 'SKILL.md'), 'utf8'), entry);
+    assert.equal(await fs.readFile(path.join(target, 'SKILL.en.md'), 'utf8'), entry + 'English fixture\n');
+    assert.equal(await fs.readFile(path.join(target, 'LICENSE'), 'utf8'), 'Fixture license\n');
+    for (const sample of samples) {
+      assert.equal(await fs.readFile(path.join(target, sample), 'utf8'), `${sample} fixture\n`);
+    }
   }
-  await fs.writeFile(path.join(f.target(), 'obsolete.md'), 'obsolete');
+  await fs.unlink(path.join(f.runtime, samples.at(-1)));
   succeeds(f.run(['update', '--all']));
-  await assert.rejects(fs.access(path.join(f.target(), 'obsolete.md')), { code: 'ENOENT' });
+  for (const target of targets) await assert.rejects(fs.access(path.join(target, samples.at(-1))), { code: 'ENOENT' });
   succeeds(f.run(['doctor', '--all']));
   succeeds(f.run(['uninstall', '--all']));
+  for (const target of targets) await assert.rejects(fs.access(target), { code: 'ENOENT' });
+});
+
+test('update --all does not create installs or state, and only refreshes existing platforms', async (t) => {
+  const f = await fixture(t);
+  succeeds(f.run(['update', '--all']));
+  assert.deepEqual(await fs.readdir(f.home), []);
+  succeeds(f.run(['install', '--claude']));
+  await fs.writeFile(path.join(f.runtime, 'SKILL.md'), entry + 'upgraded');
+  succeeds(f.run(['update', '--all']));
+  assert.equal(await fs.readFile(path.join(f.target('claude'), 'SKILL.md'), 'utf8'), entry + 'upgraded');
+  assert.deepEqual((await fs.readdir(f.home)).sort(), ['.claude', '.math-skill']);
+});
+
+test('dry runs preview changes without writing targets, state or migration backups', async (t) => {
+  const f = await fixture(t);
+  const result = f.run(['install', '--all', '--dry-run']);
+  succeeds(result);
+  assert.match(result.stdout, /dry-run/);
+  assert.ok(result.stdout.includes(f.target()));
+  assert.deepEqual(await fs.readdir(f.home), []);
+  const target = await legacy(f);
+  for (const action of ['update', 'uninstall', 'install']) {
+    const preview = f.run([action, '--codex', '--dry-run']);
+    succeeds(preview);
+    assert.match(preview.stdout, /Back up v3/);
+    assert.ok(preview.stdout.includes(target));
+    assert.deepEqual(await fs.readdir(f.home), ['.codex']);
+    assert.equal(await fs.readFile(path.join(target, 'SKILL.md'), 'utf8'), entry + 'local changes');
+  }
+});
+
+test('v3 updates in place under the old Codex path and backs up all original files once', async (t) => {
+  const f = await fixture(t);
+  const target = await legacy(f);
+  const diagnosis = f.run(['doctor']);
+  succeeds(diagnosis);
+  assert.match(diagnosis.stdout, /3\.3\.7.*no recorded digest/);
+  const result = f.run(['update', '--all']);
+  succeeds(result);
+  assert.match(result.stdout, /Backup:/);
+  assert.equal(await fs.readFile(path.join(target, 'SKILL.md'), 'utf8'), entry);
+  assert.equal(JSON.parse(await fs.readFile(path.join(target, marker), 'utf8')).version, '4.0.0');
+  succeeds(f.run(['install', '--codex']));
+  succeeds(f.run(['doctor']));
   await assert.rejects(fs.access(f.target()), { code: 'ENOENT' });
+  const backups = path.join(f.home, '.math-skill', 'backups');
+  const dirs = await fs.readdir(backups);
+  assert.equal(dirs.length, 1);
+  assert.equal(await fs.readFile(path.join(backups, dirs[0], 'SKILL.md'), 'utf8'), entry + 'local changes');
+  assert.equal(await fs.readFile(path.join(backups, dirs[0], 'lenses', 'custom.md'), 'utf8'), 'user data');
+});
+
+test('v3 uninstall preserves a complete backup', async (t) => {
+  const f = await fixture(t);
+  const target = await legacy(f, 'claude');
+  succeeds(f.run(['uninstall', '--all']));
+  await assert.rejects(fs.access(target), { code: 'ENOENT' });
+  const backups = path.join(f.home, '.math-skill', 'backups');
+  const [backup] = await fs.readdir(backups);
+  assert.equal(await fs.readFile(path.join(backups, backup, 'lenses', 'custom.md'), 'utf8'), 'user data');
+});
+
+test('a failed v3 backup aborts both migration and uninstall before touching the target', async (t) => {
+  const f = await fixture(t);
+  const target = await legacy(f);
+  for (const action of ['update', 'uninstall']) {
+    const result = f.run([action, '--codex'], { MATH_SKILL_TEST_BACKUP_FAILURE: target });
+    assert.equal(result.status, 1);
+    assert.match(result.stderr, /simulated v3 backup failure/);
+    assert.equal(await fs.readFile(path.join(target, 'lenses', 'custom.md'), 'utf8'), 'user data');
+    assert.deepEqual(await fs.readdir(path.dirname(target)), [skillName]);
+  }
+});
+
+test('same-name manual entries, damaged markers and duplicate Codex roots stay untouched', async (t) => {
+  const f = await fixture(t);
+  const target = f.target('codex');
+  await fs.mkdir(target, { recursive: true });
+  await fs.writeFile(path.join(target, 'SKILL.md'), entry);
+  const actions = ['install', 'update', 'doctor', 'uninstall'];
+  for (const action of actions) protectedEntry(f.run([action, '--codex']), /manual/i);
+  assert.deepEqual(await fs.readdir(f.home), ['.codex']);
+  await fs.writeFile(path.join(target, marker), '{');
+  protectedEntry(f.run(['uninstall', '--codex']), /preserved/i);
+  await legacy(f, 'agents');
+  for (const action of actions) protectedEntry(f.run([action, '--codex']), /duplicate entries/);
+  assert.equal(await fs.readFile(path.join(target, 'SKILL.md'), 'utf8'), entry);
+  assert.equal(await fs.readFile(path.join(f.target(), 'SKILL.md'), 'utf8'), entry + 'local changes');
+});
+
+test('manual entries with a different directory name are never moved or duplicated', async (t) => {
+  const f = await fixture(t);
+  const manual = path.join(path.dirname(f.target()), 'my-math');
+  await fs.mkdir(manual, { recursive: true });
+  await fs.writeFile(path.join(manual, 'SKILL.md'), entry);
+  protectedEntry(f.run(['install', '--codex']), /non-standard/i);
+  protectedEntry(f.run(['uninstall', '--codex']), /non-standard/i);
+  assert.deepEqual(await fs.readdir(path.dirname(f.target())), ['my-math']);
+});
+
+test('edited, added and missing v4 files prevent replacement and uninstall', async (t) => {
+  const f = await fixture(t);
+  succeeds(f.run(['install', '--codex']));
+  const extra = path.join(f.target(), 'user-note.md');
+  await fs.writeFile(extra, 'keep me');
+  for (const action of ['doctor', 'update', 'install', 'uninstall']) protectedEntry(f.run([action, '--codex']), /Modified/);
+  assert.equal(await fs.readFile(extra, 'utf8'), 'keep me');
+  await fs.unlink(extra);
+  const edited = path.join(f.target(), 'references', 'principles.md');
+  await fs.writeFile(edited, 'new content');
+  protectedEntry(f.run(['update', '--all']), /Modified/);
+  assert.equal(await fs.readFile(edited, 'utf8'), 'new content');
+  await fs.unlink(edited);
+  protectedEntry(f.run(['uninstall', '--codex']), /Missing/);
+  await fs.access(path.join(f.target(), 'SKILL.md'));
 });
 
 test('unknown options fail before creating installation or state directories', async (t) => {
@@ -123,7 +266,7 @@ test('command help does not install anything', async (t) => {
 test('doctor fails for a partial installation', async (t) => {
   const f = await fixture(t);
   succeeds(f.run(['install', '--codex']));
-  await fs.rm(path.join(f.target(), 'lenses'), { recursive: true });
+  await fs.rm(path.join(f.target(), 'references'), { recursive: true });
   const result = f.run(['doctor', '--codex']);
   assert.notEqual(result.status, 0);
   assert.match(result.stdout + result.stderr, /missing|Missing|incomplete/i);
@@ -140,26 +283,25 @@ test('doctor fails when the root entry is missing', async (t) => {
 test('a failed old-version backup leaves the old installation intact', async (t) => {
   const f = await fixture(t);
   succeeds(f.run(['install', '--codex']));
-  const custom = path.join(f.target(), 'user-note.md');
-  await fs.writeFile(custom, 'irreplaceable note');
+
   const result = f.run(['update', '--codex'], { MATH_SKILL_TEST_RENAME_FAILURE: f.target() });
   assert.notEqual(result.status, 0);
-  assert.equal(await fs.readFile(custom, 'utf8'), 'irreplaceable note');
+  assert.match(result.stderr, /simulated backup permission failure/);
   assert.equal(await fs.readFile(path.join(f.target(), 'SKILL.md'), 'utf8'), entry);
 });
 
-test('update replaces a dangling symlink without touching its referent', async (t) => {
+test('update preserves a dangling symlink without touching its referent', async (t) => {
   const f = await fixture(t);
   const referent = path.join(f.dir, 'missing-referent');
   await fs.mkdir(path.dirname(f.target()), { recursive: true });
   try {
-    await fs.symlink(referent, f.target(), 'junction');
+    await fs.symlink(referent, f.target(), 'dir');
   } catch (error) {
     if (error.code === 'EPERM') return t.skip('Creating symlinks requires OS permission');
     throw error;
   }
-  succeeds(f.run(['update', '--codex']));
-  assert.equal((await fs.lstat(f.target())).isDirectory(), true);
+  protectedEntry(f.run(['update', '--codex']), /Linked/);
+  assert.equal((await fs.lstat(f.target())).isSymbolicLink(), true);
   await assert.rejects(fs.access(referent), { code: 'ENOENT' });
 });
 
@@ -167,31 +309,11 @@ test('incomplete package fails without changing old install and cleans staging d
   const f = await fixture(t);
   succeeds(f.run(['install', '--codex']));
   const before = await fs.readFile(path.join(f.target(), '.math-skill-install.json'), 'utf8');
-  await fs.rm(path.join(f.pkg, 'SKILL.en.md'));
+  await fs.rm(path.join(f.runtime, 'SKILL.en.md'));
   const result = f.run(['update', '--codex']);
   assert.notEqual(result.status, 0);
   assert.equal(await fs.readFile(path.join(f.target(), '.math-skill-install.json'), 'utf8'), before);
   assert.deepEqual(await fs.readdir(path.join(f.home, '.math-skill', 'tmp')), []);
-});
-
-test('update removes nested legacy entries and backs up a direct duplicate', async (t) => {
-  const f = await fixture(t);
-  succeeds(f.run(['install', '--codex']));
-  const nested = path.join(f.target(), 'skills', skillName);
-  const duplicate = path.join(path.dirname(f.target()), 'old-math-skill');
-  await fs.mkdir(nested, { recursive: true });
-  await fs.writeFile(path.join(nested, 'SKILL.md'), entry);
-  await fs.mkdir(duplicate);
-  await fs.writeFile(path.join(duplicate, 'SKILL.md'), entry);
-  await fs.writeFile(path.join(duplicate, 'note.txt'), 'keep duplicate data');
-  assert.notEqual(f.run(['doctor', '--codex']).status, 0);
-  succeeds(f.run(['update', '--codex']));
-  succeeds(f.run(['doctor', '--codex']));
-  await assert.rejects(fs.access(duplicate), { code: 'ENOENT' });
-  const backups = await fs.readdir(path.join(f.home, '.math-skill', 'backups'));
-  const saved = backups.find((name) => name.startsWith('codex-duplicate-'));
-  assert.ok(saved);
-  assert.equal(await fs.readFile(path.join(f.home, '.math-skill', 'backups', saved, 'note.txt'), 'utf8'), 'keep duplicate data');
 });
 
 test('custom relative DSH_HOME resolves against the caller cwd', async (t) => {
@@ -203,11 +325,11 @@ test('custom relative DSH_HOME resolves against the caller cwd', async (t) => {
 test('post-swap validation failure restores the complete previous installation', async (t) => {
   const f = await fixture(t);
   succeeds(f.run(['install', '--codex']));
-  const custom = path.join(f.target(), 'user-note.md');
-  await fs.writeFile(custom, 'keep me');
+  await fs.writeFile(path.join(f.runtime, 'SKILL.md'), entry + 'changes');
   const result = f.run(['update', '--codex'], { MATH_SKILL_TEST_CORRUPT_TARGET: f.target() });
   assert.notEqual(result.status, 0);
-  assert.equal(await fs.readFile(custom, 'utf8'), 'keep me');
+  assert.match(result.stderr, /Missing required file/);
+  assert.equal(await fs.readFile(path.join(f.target(), 'SKILL.md'), 'utf8'), entry);
   assert.equal(await fs.readFile(path.join(f.target(), 'SKILL.en.md'), 'utf8'), entry + 'English fixture\n');
   succeeds(f.run(['doctor', '--codex']));
 });
@@ -221,27 +343,19 @@ test('cross-device staging completes with a clean temporary directory', async (t
   assert.deepEqual(await fs.readdir(path.dirname(f.target())), [skillName]);
 });
 
-test('uninstall recognizes its marker when the root skill file is damaged', async (t) => {
-  const f = await fixture(t);
-  succeeds(f.run(['install', '--codex']));
-  await fs.unlink(path.join(f.target(), 'SKILL.md'));
-  succeeds(f.run(['uninstall', '--codex']));
-  await assert.rejects(fs.access(f.target()), { code: 'ENOENT' });
-});
-
-test('linked installs are diagnosed and unlinked without deleting the source', async (t) => {
+test('linked installs are diagnosed and preserved without deleting the source', async (t) => {
   const f = await fixture(t);
   await fs.mkdir(path.dirname(f.target()), { recursive: true });
   try {
-    await fs.symlink(f.pkg, f.target(), 'junction');
+    await fs.symlink(f.runtime, f.target(), 'dir');
   } catch (error) {
     if (error.code === 'EPERM') return t.skip('Creating symlinks requires OS permission');
     throw error;
   }
-  succeeds(f.run(['doctor', '--codex']));
-  succeeds(f.run(['uninstall', '--codex']));
-  assert.equal(await fs.readFile(path.join(f.pkg, 'SKILL.md'), 'utf8'), entry);
-  await assert.rejects(fs.lstat(f.target()), { code: 'ENOENT' });
+  protectedEntry(f.run(['doctor', '--codex']), /Linked/);
+  protectedEntry(f.run(['uninstall', '--codex']), /Linked/);
+  assert.equal(await fs.readFile(path.join(f.runtime, 'SKILL.md'), 'utf8'), entry);
+  assert.ok((await fs.lstat(f.target())).isSymbolicLink());
 });
 
 test('installer rejects a target containing the running package', async (t) => {
@@ -249,19 +363,20 @@ test('installer rejects a target containing the running package', async (t) => {
   const result = f.run(['install', '--dsh'], { DSH_HOME: f.dir });
   assert.notEqual(result.status, 0);
   assert.match(result.stderr, /Unsafe install target/);
-  assert.equal(await fs.readFile(path.join(f.pkg, 'SKILL.md'), 'utf8'), entry);
+  assert.equal(await fs.readFile(path.join(f.runtime, 'SKILL.md'), 'utf8'), entry);
   assert.deepEqual(await fs.readdir(f.home), []);
 });
 
 test('interrupted cross-device staging restores the previous installation', async (t) => {
   const f = await fixture(t);
   succeeds(f.run(['install', '--codex']));
-  await fs.writeFile(path.join(f.target(), 'user-note.md'), 'retain after failed copy');
+  await fs.writeFile(path.join(f.runtime, 'SKILL.md'), entry + 'changes');
   const result = f.run(['update', '--codex'], {
     MATH_SKILL_TEST_EXDEV_TARGET: f.target(), MATH_SKILL_TEST_COPY_FAILURE: f.target(),
   });
   assert.notEqual(result.status, 0);
-  assert.equal(await fs.readFile(path.join(f.target(), 'user-note.md'), 'utf8'), 'retain after failed copy');
+  assert.match(result.stderr, /simulated interrupted cross-device copy/);
+  assert.equal(await fs.readFile(path.join(f.target(), 'SKILL.md'), 'utf8'), entry);
   await assert.rejects(fs.access(path.join(f.target(), 'partial-copy.txt')), { code: 'ENOENT' });
   succeeds(f.run(['doctor', '--codex']));
 });
@@ -271,7 +386,7 @@ test('runtime symlinks cannot make an installation depend on an external source'
   const source = path.join(f.dir, 'external.md');
   await fs.writeFile(source, 'outside the package');
   try {
-    await fs.symlink(source, path.join(f.pkg, 'lenses', 'external.md'));
+    await fs.symlink(source, path.join(f.runtime, 'references', 'external.md'));
   } catch (error) {
     if (error.code === 'EPERM') return t.skip('Creating symlinks requires OS permission');
     throw error;
@@ -283,14 +398,17 @@ test('runtime symlinks cannot make an installation depend on an external source'
   assert.equal(await fs.readFile(source, 'utf8'), 'outside the package');
 });
 
-test('duplicate cleanup preserves a legacy directory containing the running package', async (t) => {
-  const f = await fixture(t, path.join('home', '.codex', 'skills', 'legacy-math-skill'));
-  const result = f.run(['install', '--codex']);
-  succeeds(result);
-  assert.equal(await fs.readFile(path.join(f.pkg, 'SKILL.md'), 'utf8'), entry);
-  assert.equal(await fs.readFile(path.join(f.target(), 'SKILL.md'), 'utf8'), entry);
-  assert.match(result.stderr, /preserved duplicate/i);
-  const diagnosis = f.run(['doctor', '--codex']);
-  assert.equal(diagnosis.status, 2);
-  assert.match(diagnosis.stdout, /duplicate entries/i);
+test('source runtime rejects nested skill entries and missing references before any writes', async (t) => {
+  const f = await fixture(t);
+  const nested = path.join(f.runtime, 'references', 'SKILL.md');
+  await fs.writeFile(nested, entry);
+  const result = f.run(['install', '--all']);
+  assert.equal(result.status, 1);
+  assert.match(result.stderr, /Nested SKILL/);
+  await fs.unlink(nested);
+  await fs.unlink(path.join(f.runtime, 'references', 'principles.md'));
+  const missing = f.run(['install', '--all']);
+  assert.equal(missing.status, 1);
+  assert.match(missing.stderr, /principles\.md/);
+  assert.deepEqual(await fs.readdir(f.home), []);
 });
