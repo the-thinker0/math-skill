@@ -10,11 +10,13 @@
 [![npm version](https://img.shields.io/npm/v/math-skill.svg)](https://www.npmjs.com/package/math-skill)
 [![npm downloads](https://img.shields.io/npm/dt/math-skill.svg)](https://www.npmjs.com/package/math-skill)
 
+🎉 **[v4.0.0 正式发布！](#v400-更新内容)** npm 下载量已达 **10,000 次**，谢谢大家的支持！
+
 </div>
 
-**v4.0.0** · 从问题、证明思路或反例出发，探索 AI 架构中可以改变的表示、交互和决策。中英文均可使用，保留独立的密码学证明审查模块。
+从问题、证明思路或反例出发，探索 AI 架构中可以改变的表示、交互和决策。中英文均可使用，保留独立的密码学证明审查模块。
 
-## 快速安装
+## 🚀 快速安装
 
 需要 Node.js 18 或以上版本。初次安装到 Codex 可直接运行
 
@@ -24,7 +26,7 @@ npx -y math-skill@4 install --codex
 
 使用 Claude Code 或 DeepSeek Harness 时，将 `--codex` 换成 `--claude` 或 `--dsh`。已有安装请看[升级说明](#安装与升级)。
 
-## 从一个数学想法到模型设计
+## 💡 从一个数学想法到模型设计
 
 > 我喜欢数学归纳法里的一个招数。有时把命题加强，下一步反而更好证明。这个想法能不能用在长上下文模型里？
 

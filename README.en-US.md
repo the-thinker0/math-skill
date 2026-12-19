@@ -10,11 +10,13 @@
 [![npm version](https://img.shields.io/npm/v/math-skill.svg)](https://www.npmjs.com/package/math-skill)
 [![npm downloads](https://img.shields.io/npm/dt/math-skill.svg)](https://www.npmjs.com/package/math-skill)
 
+🎉 **[v4.0.0 is here!](#what-changed-in-v400)** Thanks for helping Math Skill reach **10,000 downloads** on npm!
+
 </div>
 
-**v4.0.0** · Borrow ideas from mathematics, proofs and counterexamples to rethink what an AI model represents, how it communicates and when it decides. Includes Chinese and English references and a dedicated cryptographic proof review module.
+Borrow ideas from mathematics, proofs and counterexamples to rethink what an AI model represents, how it communicates and when it decides. Includes Chinese and English references and a dedicated cryptographic proof review module.
 
-## Quick start
+## 🚀 Quick start
 
 Use Node.js 18 or newer. For a new Codex installation, run
 
@@ -24,7 +26,7 @@ npx -y math-skill@4 install --codex
 
 For Claude Code or DeepSeek Harness, replace `--codex` with `--claude` or `--dsh`. For existing installations, see [Install and upgrade](#install-and-upgrade).
 
-## From a mathematical idea to a design
+## 💡 From a mathematical idea to a design
 
 > Sometimes strengthening the induction hypothesis makes the induction step easier. Could we borrow that idea to compress the history of a long-context model?
 
